@@ -1,0 +1,21 @@
+{
+  "name": "pitch",
+  "version": "0.1.0",
+  "description": "Turn your project into honest, original videos made from the real product: a vertical Short, a teaser and a voiced demo, with a look designed for each project. Local first, no telemetry.",
+  "author": { "name": "Yasharth Singh", "url": "https://github.com/yasharth-0910" },
+  "homepage": "https://github.com/yasharth-0910/pitch",
+  "repository": "https://github.com/yasharth-0910/pitch",
+  "license": "MIT",
+  "keywords": ["video", "demo", "launch", "youtube", "shorts", "skill"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "pitch",
+    "shortDescription": "Videos about your project, made from your project.",
+    "longDescription": "Reads your codebase and its vision, captures the real product, and renders a Short, a teaser and a voiced demo with a look designed for your project. Runs locally; only narration text leaves your machine, and only with a cloud voice.",
+    "developerName": "Yasharth Singh",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write", "Execute"],
+    "websiteURL": "https://github.com/yasharth-0910/pitch",
+    "defaultPrompt": ["Make a demo video of this project.", "Make a YouTube Short about what I built.", "Make a teaser video for my README."]
+  }
+}

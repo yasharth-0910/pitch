@@ -1,0 +1,138 @@
+"""Record real terminal sessions of a CLI for terminal scenes (blocks/terminal.js plays them back).
+
+Usage: python3 term.py <session.json>
+session.json:
+  { "cwd": ".", "cols": 96, "rows": 26, "env": {"NO_COLOR": ""}, "path": ["bin"],
+    "steps": [ {"cmd": "mytool --help", "timeout": 20},
+               {"cmd": "mytool convert sample.txt", "allow": ["email"]} ],
+    "out": "rec/session.rec.json" }
+Each step runs in a pseudo-terminal (so colors and progress bars look real), with its output timed.
+Paths are relative to session.json. Python standard library only. No network of its own.
+
+Safety:
+- Steps run with the cwd given (use a temp copy or a samples folder, not the user's real data).
+- Commands that look destructive or outward-facing (rm -rf, sudo, git push, deploy, publish, apply,
+  DROP TABLE, curl | sh ...) are refused unless the step says "checked": true after the user agreed.
+- Output is scanned with scan.json; a match drops that step from the recording and names the pattern
+  (never the value). "allow": [...] lets a checked fake value through.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import select
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PATTERNS = json.loads((HERE / "scan.json").read_text())["patterns"]
+RISKY = re.compile(
+    r"(\brm\s+-[a-z]*[rf]|\bsudo\b|\bgit\s+(push|reset|clean|checkout\s+--)|\b(deploy|publish|release)\b|"
+    r"\b(terraform|tofu|pulumi|kubectl)\s+(apply|destroy|delete)|\bdrop\s+(table|database)\b|"
+    r"\b(curl|wget)\b[^|]*\|\s*(sh|bash)|\bmkfs|\bdd\s+if=|\bchmod\s+-R|\bnpm\s+publish|\bpip\s+install|\bshutdown|\breboot)",
+    re.IGNORECASE,
+)
+
+
+def scan(text: str, allow: list[str]) -> list[str]:
+    hits = []
+    for name, p in PATTERNS.items():
+        if name not in allow and re.search(p, text):
+            hits.append(name)
+    return hits
+
+
+def run_pty(cmd: str, cwd: Path, env: dict, cols: int, rows: int, timeout: float) -> tuple[list[list], int]:
+    import pty
+    import struct
+    import fcntl
+    import termios
+
+    pid, fd = pty.fork()
+    if pid == 0:  # child
+        os.chdir(cwd)
+        os.execvpe("/bin/sh", ["/bin/sh", "-c", cmd], env)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    events, start, buf = [], time.monotonic(), b""
+    while True:
+        if time.monotonic() - start > timeout:
+            os.kill(pid, 9)
+            events.append([round(time.monotonic() - start, 3), "\r\n[stopped after timeout]\r\n"])
+            break
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            try:
+                text = buf.decode()
+            except UnicodeDecodeError:
+                continue  # wait for the rest of a multi-byte character
+            cut = re.search(r"\x1b(\[[0-9;?]*)?$|\x1b\][^\x07]*$", text)  # a color code cut in half: wait for the rest
+            buf = text[cut.start():].encode() if cut else b""
+            if cut:
+                text = text[: cut.start()]
+            if text:
+                events.append([round(time.monotonic() - start, 3), text])
+    if buf:
+        events.append([round(time.monotonic() - start, 3), buf.decode(errors="replace")])
+    _, status = os.waitpid(pid, 0)
+    return events, os.waitstatus_to_exitcode(status)
+
+
+def run_plain(cmd: str, cwd: Path, env: dict, timeout: float) -> tuple[list[list], int]:
+    """No pty (Windows): one chunk, timing approximate."""
+    start = time.monotonic()
+    p = subprocess.run(cmd, shell=True, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    return [[round(time.monotonic() - start, 3), (p.stdout + p.stderr).replace("\n", "\r\n")]], p.returncode
+
+
+def main() -> None:
+    spec_path = Path(sys.argv[1]).resolve()
+    spec = json.loads(spec_path.read_text())
+    base = spec_path.parent
+    cwd = (base / spec.get("cwd", ".")).resolve()
+    cols, rows = spec.get("cols", 96), spec.get("rows", 26)
+    env = {**os.environ, "TERM": "xterm-256color", "COLUMNS": str(cols), "LINES": str(rows), "FORCE_COLOR": "1", **spec.get("env", {})}
+    if spec.get("path"):  # folders to put first on PATH, relative to session.json (e.g. a sandbox bin/ with shims)
+        env["PATH"] = os.pathsep.join([str((base / d).resolve()) for d in spec["path"]] + [env.get("PATH", "")])
+    rec = {"cols": cols, "rows": rows, "steps": []}
+    for step in spec["steps"]:
+        cmd = step["cmd"]
+        if RISKY.search(cmd) and not step.get("checked"):
+            print(f"refused: `{cmd}` looks destructive or outward-facing. Ask the user; if they agree, add \"checked\": true.")
+            continue
+        try:
+            if os.name == "posix":
+                events, code = run_pty(cmd, cwd, env, cols, rows, step.get("timeout", 30))
+            else:
+                events, code = run_plain(cmd, cwd, env, step.get("timeout", 30))
+        except FileNotFoundError as e:
+            print(f"failed: `{cmd}`: {e}")
+            continue
+        hits = scan(cmd + "\n" + "".join(t for _, t in events), step.get("allow", []))
+        if hits:
+            print(f"dropped: `{shlex.split(cmd)[0]} ...` printed something that looks like {', '.join(hits)}. Use sample data, or add \"allow\" once the user confirms it is fake.")
+            continue
+        rec["steps"].append({"cmd": cmd, "exit": code, "events": events, "duration": events[-1][0] if events else 0})
+        print(f"recorded `{cmd}`: exit {code}, {len(events)} chunks, {rec['steps'][-1]['duration']:.2f} s")
+    out = base / spec.get("out", spec_path.stem + ".rec.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rec, ensure_ascii=False))
+    # Same data as a script, since pages opened over file:// cannot fetch JSON: window.REC["<name>"].
+    name = out.name.split(".")[0]
+    out.with_name(name + ".rec.js").write_text(f"(window.REC = window.REC || {{}})[{json.dumps(name)}] = {json.dumps(rec, ensure_ascii=False)};\n")
+    print(f"wrote {out.relative_to(base)} and {name}.rec.js ({len(rec['steps'])} of {len(spec['steps'])} steps)")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,110 @@
+{
+  "formats": {
+    "short": {
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "default_seconds": 20,
+      "max_seconds": 60,
+      "led_by": "beat",
+      "voice": "optional"
+    },
+    "teaser": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "default_seconds": 30,
+      "max_seconds": 60,
+      "led_by": "music",
+      "voice": "none"
+    },
+    "demo": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "default_seconds": 90,
+      "max_seconds": 300,
+      "led_by": "voice",
+      "voice": "yes"
+    }
+  },
+  "limits": {
+    "max_seconds_any_video": 600,
+    "min_seconds_any_video": 6,
+    "max_captures_per_run": 60,
+    "words_per_second": {
+      "short": 2.5,
+      "long": 2.3
+    },
+    "seconds_per_word_on_screen": 0.3,
+    "seconds_per_frame_estimate": 0.05
+  },
+  "voice": {
+    "auto_order": [
+      "voicestudio",
+      "gemini",
+      "os"
+    ],
+    "voicestudio": {
+      "url": "http://127.0.0.1:3900/elevenlabs",
+      "voice": "default",
+      "max_chars": 4000
+    },
+    "gemini": {
+      "voice": "Fola",
+      "max_chars": 3800,
+      "models": [
+        {
+          "id": "gemini-3.8-flash-tts",
+          "rpm": 3,
+          "rpd": 10
+        },
+        {
+          "id": "gemini-3.8-flash-lite-tts",
+          "rpm": 3,
+          "rpd": 10
+        },
+        {
+          "id": "gemini-3.1-flash-tts",
+          "rpm": 3,
+          "rpd": 10
+        },
+        {
+          "id": "gemini-2.5-flash-preview-tts",
+          "rpm": 3,
+          "rpd": 10
+        }
+      ]
+    },
+    "os": {
+      "voice": ""
+    },
+    "elevenlabs": {
+      "url": "https://api.elevenlabs.io",
+      "model": "eleven_multilingual_v2",
+      "voice": "",
+      "max_chars": 4000
+    }
+  },
+  "audio": {
+    "voice_lufs": -16,
+    "music_lufs": -16,
+    "duck_db": -14,
+    "ramp_in": 0.15,
+    "ramp_out": 0.35,
+    "gap_ok_db": [
+      9,
+      14
+    ],
+    "target_lufs": {
+      "youtube": -14,
+      "social": -16
+    }
+  },
+  "runtime": {
+    "packages": [
+      "electron",
+      "gsap"
+    ]
+  }
+}

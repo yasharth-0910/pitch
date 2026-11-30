@@ -1,0 +1,13 @@
+# per-user and generated
+skills/*/runtime
+skills/*/state/
+skills/*/.env
+.env
+demo-output/
+node_modules/
+__pycache__/
+.DS_Store
+e2e/
+PRIVACY.md
+SCOPE.md
+CHANGELOG.md

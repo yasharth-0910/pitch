@@ -1,0 +1,16 @@
+{
+  "_about": "Patterns checked in every captured page and terminal recording. A match stops that capture (the value itself is never printed). A shot or command may allow a pattern by name after the user has checked it, e.g. \"allow\": [\"email\"] for a fake demo address.",
+  "patterns": {
+    "private_key": "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    "aws_access_key": "\\b(AKIA|ASIA)[0-9A-Z]{16}\\b",
+    "github_token": "\\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\\b",
+    "openai_or_anthropic_key": "\\bsk-(ant-|proj-)?[A-Za-z0-9_-]{20,}\\b",
+    "google_api_key": "\\bAIza[0-9A-Za-z_-]{35}\\b",
+    "slack_token": "\\bxox[abprs]-[A-Za-z0-9-]{10,}\\b",
+    "stripe_live_key": "\\b(sk|rk)_live_[A-Za-z0-9]{20,}\\b",
+    "jwt": "\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}",
+    "password_assignment": "(?i)\\b(password|passwd|secret|api[_-]?key|token)\\s*[:=]\\s*['\"]?[^\\s'\"]{8,}",
+    "email": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
+    "phone": "\\+\\d{1,3}[\\s-]?\\(?\\d{2,4}\\)?[\\s-]?\\d{3,4}[\\s-]?\\d{3,4}\\b"
+  }
+}

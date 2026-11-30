@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- /demo scene page: ENGINE ONLY. It has no look on purpose.
+     Every project gets its own design, made in the plan's design pass (SKILL.md step 4):
+     its palette, type, layout, frames for the screenshots, the highlight device, transitions, end card.
+     Do not reuse the look of an earlier demo (check $SK/state/history.md).
+     Everything loads from local files (no CDN, no web fonts): render.cjs opens it over file://. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>scene</title>
+  <style>
+    /* Structure the engine relies on. Keep these; style everything else from the design pass. */
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #fit { position: absolute; left: 50%; top: 50%; }
+    #stage { position: relative; overflow: hidden; }
+    .abs { position: absolute; }
+    .cap .w { display: inline-block; }                 /* captions are split into words */
+    .view { position: relative; overflow: hidden; }    /* a window onto a screenshot */
+    .shot { position: absolute; left: 0; top: 0; transform-origin: 0 0; }   /* moved by crop() */
+    .shot img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }   /* switched by show() */
+
+    /* PLACEHOLDER so a fresh copy is visible while building. Delete it in the design pass. */
+    #stage { background: #808080; color: #fff; font: 600 72px system-ui, sans-serif; }
+    #c1 { left: 8%; right: 8%; top: 14%; text-align: center; } #end { inset: 0; display: grid; place-content: center; }
+
+    /* Design pass goes here: tokens from the project's own CSS or brand, then each scene's styling.
+       :root { --bg: ; --ink: ; --muted: ; --accent: ; --font: ; }
+       @font-face { font-family: "..."; src: url(fonts/....woff2); } */
+  </style>
+</head>
+<body>
+  <div id="fit"><div id="stage">
+    <!-- Scenes from the storyboard. Minimal example of the pieces scene.js expects: -->
+    <div id="c1" class="abs cap">Hook line</div>
+    <div id="frameA" class="abs"><div class="view" id="viewA"><div class="shot" id="shotA">
+      <img data-k="main" src="shots/main.png" alt="" />
+      <div id="mark" class="abs"></div>
+    </div></div></div>
+    <div id="end" class="abs">Product, how to get it</div>
+  </div></div>
+  <script src="gsap.min.js"></script>
+  <script src="scene.js"></script>
+</body>
+</html>

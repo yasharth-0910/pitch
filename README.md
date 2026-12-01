@@ -2,9 +2,7 @@
 
 **Real builds. Honest launch videos.**
 
-<!-- To make the teaser play inline on GitHub: open this file in GitHub's web editor, drag demo-output/teaser.mp4 into it,
-     and replace the line below with the user-attachments URL it gives you. Until then, the poster links to the v0.2.0 release. -->
-[![Pitch teaser: same tool, three projects](media/teaser.jpg)](https://github.com/yasharth-0910/pitch/releases/tag/v0.2.0)
+https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
 Pitch is an agent skill that makes launch videos from your actual project. Your coding agent reads the repo, runs the thing, records what it really does, and turns that into a vertical Short, a landscape teaser or a voiced walkthrough. Each video gets a look designed from the project itself, and a soundtrack written for it.
 

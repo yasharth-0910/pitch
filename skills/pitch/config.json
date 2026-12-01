@@ -37,7 +37,7 @@
       "long": 2.3
     },
     "seconds_per_word_on_screen": 0.3,
-    "seconds_per_frame_estimate": 0.05
+    "seconds_per_frame_estimate": 0.12
   },
   "voice": {
     "auto_order": [

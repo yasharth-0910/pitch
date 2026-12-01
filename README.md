@@ -107,7 +107,7 @@ Pitch works through nine steps, each a short file in `skills/pitch/steps/` that 
 8. **voice** and mix, if the video has a voice;
 9. **deliver** the videos, thumbnails, subtitles and descriptions.
 
-A Short plus a 90 second demo takes roughly 30 to 60 minutes of agent time.
+A Short plus a 90 second demo takes roughly 30 to 60 minutes of agent time. Rendering itself runs at about 3 to 4 times the video's length at 30 fps, since every frame waits for the page to finish painting.
 
 ## Sound and captions
 

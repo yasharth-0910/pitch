@@ -10,9 +10,11 @@
 //   window.__duration (s), window.__ready (Promise), window.__seek(t) (Promise that resolves once the frame is painted)
 // Frames are piped straight into ffmpeg, never stored, so a 10 minute video needs no extra disk.
 // With `poster`, frame 0 shows the frame at that time (feeds use frame 0 as the thumbnail) and <out>.jpg is written.
+// AAC can overshoot the limiter on loud or sharp sounds, so the encoded file's true peak is measured and, if it is
+// over -1 dB, the audio is encoded again that much quieter (the picture is copied).
 // Needs ffmpeg on PATH. No network.
 const { app, BrowserWindow } = require("electron");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -29,6 +31,13 @@ app.commandLine.appendSwitch("force-device-scale-factor", String(SCALE));
 
 function ffmpegDone(ff) {
   return new Promise((ok, no) => ff.on("close", (code) => (code === 0 ? ok() : no(new Error(`ffmpeg exited with ${code}`)))));
+}
+
+// True peak of a file's audio in dBFS, or null when there is nothing to measure (silence reads -inf).
+function truePeak(file) {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vn", "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], { encoding: "utf8" });
+  const m = [...(r.stderr || "").matchAll(/Peak:\s+(-?[\d.]+) dBFS/g)].pop();
+  return m ? Number(m[1]) : null;
 }
 
 app.whenReady().then(async () => {
@@ -104,17 +113,18 @@ app.whenReady().then(async () => {
     const ms = Math.round(at * 1000);
     chains.push(`[${k}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${s.gain ?? 0.8},adelay=${ms}|${ms}[m${chains.length}]`);
   }
-  const audio = chains.length
+  // Input 0 is the picture; the sounds are inputs 1 and up.
+  const audio = (db) => chains.length
     ? [...ins, "-filter_complex", chains.join(";") + ";" + chains.map((_, i) => `[m${i}]`).join("") +
         `amix=inputs=${chains.length}:normalize=0:duration=longest,apad,atrim=0:${len.toFixed(3)},` +
-        `afade=t=out:st=${Math.max(0, len - 1.5).toFixed(3)}:d=1.5,alimiter=limit=0.89:level=0[aout]`,
+        `afade=t=out:st=${Math.max(0, len - 1.5).toFixed(3)}:d=1.5,alimiter=limit=0.89:level=0,volume=${db.toFixed(2)}dB[aout]`,
        "-map", "0:v", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     : [];
-  const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio,
+  const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio(0),
     "-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", "-preset", "slow", "-crf", "20",
     "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] });
   const done = ffmpegDone(ff);
-  console.log(`rendering ${n} frames (${(n / cfg.fps).toFixed(1)} s of video), roughly ${Math.max(1, Math.round(n * 0.05))} s at 0.05 s a frame`);
+  console.log(`rendering ${n} frames (${(n / cfg.fps).toFixed(1)} s of video), roughly ${Math.max(1, Math.round(n * 0.12))} s at 0.12 s a frame`);
   const started = Date.now();
   for (let i = 0; i < n; i++) {
     const png = i === 0 && poster ? poster : await shot(from + i / cfg.fps);
@@ -126,6 +136,16 @@ app.whenReady().then(async () => {
   }
   ff.stdin.end();
   await done;
+  for (let pass = 0, gain = 0; chains.length; pass++) {
+    const peak = truePeak(out);
+    if (peak === null || peak <= -1) break;
+    if (pass === 3) { console.log(`WARNING: audio true peak is still ${peak} dBFS, turn the music or sound effects down`); break; }
+    gain -= peak + 1.2;
+    console.log(`encoded true peak ${peak} dBFS, re-encoding the audio ${(-gain).toFixed(1)} dB lower`);
+    const tmp = out.replace(/\.mp4$/, "") + "-peak.mp4";
+    await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(gain), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
+    fs.renameSync(tmp, out);
+  }
   console.log(`wrote ${out} (${n} frames, ${(n / cfg.fps).toFixed(2)} s)`);
   app.quit();
 }).catch((e) => { console.error("render failed: " + e.message); app.exit(1); });

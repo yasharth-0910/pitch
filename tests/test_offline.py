@@ -460,6 +460,27 @@ window.__seek = (t) => { tl.seek(t, false); return new Promise((r) => requestAni
         self.assertLess(peak(0.5), -60)    # silence before the hit
         self.assertGreater(peak(1.5), -12)  # the hit at 1.5 s
 
+    def test_render_music_only_never_clips(self):
+        # Full-scale square wave: AAC overshoots it well above the limiter's ceiling.
+        gsap = SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js"
+        (self.tmp / "gsap.min.js").write_bytes(gsap.read_bytes())
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=if(gt(sin(2*PI*997*t)\\,0)\\,1\\,-1):d=3:s=48000",
+                        str(self.tmp / "m.wav")], check=True)
+        (self.tmp / "p.html").write_text("""<!doctype html><html><body style="margin:0;background:#000"><script src="gsap.min.js"></script><script>
+const tl = gsap.timeline({ paused: true }).set({}, {}, 3);
+window.__render = { width: 160, height: 90, fps: 10, out: "o.mp4", music: "m.wav" };
+window.__duration = tl.duration(); window.__ready = Promise.resolve(true);
+window.__seek = (t) => { tl.seek(t, false); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(self.tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        self.assertIn("wrote", r.stdout, r.stdout + r.stderr)
+        err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(self.tmp / "o.mp4"), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+                             capture_output=True, text=True).stderr
+        self.assertLessEqual(float(re.findall(r"Peak:\s+(-?[\d.]+) dBFS", err)[-1]), -1.0, r.stdout)
+        frames = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
+                                 str(self.tmp / "o.mp4")], capture_output=True, text=True).stdout
+        self.assertEqual(frames.strip().strip(","), "30")  # the picture survives the audio re-encode
+
     def test_capture_fresh_session_and_read(self):
         (self.tmp / "s.html").write_text("""<h1 id="n"></h1><script>const k="v";localStorage.setItem(k,String(Number(localStorage.getItem(k)||0)+1));
 document.getElementById("n").textContent="visit "+localStorage.getItem(k);</script>""")

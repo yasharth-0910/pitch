@@ -48,6 +48,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -61,11 +62,34 @@ CONFIG = json.loads((SKILL / "config.json").read_text())
 STATE = Path(os.environ.get("PITCH_STATE", SKILL / "state"))
 PACIFIC = ZoneInfo("America/Los_Angeles")
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
-# Tests only: a fake local Gemini. Accepted only on 127.0.0.1, so it can never send a key elsewhere.
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def is_local_url(url: str) -> bool:
+    """True only for http(s) on the loopback host itself. Parsed, never a string prefix check:
+    "http://localhost.evil.com" and "http://127.0.0.1:x@evil.com" both start like a local URL and are not."""
+    try:
+        u = urllib.parse.urlparse(url)
+        return u.scheme in ("http", "https") and u.hostname in LOCAL_HOSTS
+    except ValueError:
+        return False
+
+
+# Tests only: a fake local Gemini. Accepted only on the loopback host, so it can never send a key elsewhere.
 _test_api = os.environ.get("PITCH_TEST_GEMINI_API", "")
-if _test_api.startswith("http://127.0.0.1:"):
+if is_local_url(_test_api):
     GEMINI_API = _test_api
 GEMINI_MODELS = [(m["id"], m["rpm"], m["rpd"]) for m in CONFIG["voice"]["gemini"]["models"]]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the API key header to whatever host it points at: never follow one."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 class Unavailable(Exception):
@@ -97,7 +121,7 @@ def http(method: str, url: str, headers: dict, body: dict | None = None, timeout
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _OPENER.open(req, timeout=timeout) as r:
             raw = r.read()
             ctype = r.headers.get("Content-Type", "")
             return r.status, (json.loads(raw) if "json" in ctype else raw)
@@ -266,12 +290,13 @@ class VoiceStudio:
     def __init__(self) -> None:
         self.base = os.environ.get("VOICESTUDIO_URL", CONFIG["voice"]["voicestudio"]["url"]).rstrip("/")
         key = env_key("VOICESTUDIO_API_KEY")
-        self.headers = {"xi-api-key": key} if key else {}
+        # The key is only ever attached to a loopback URL.
+        self.headers = {"xi-api-key": key} if key and is_local_url(self.base) else {}
         self.limit = CONFIG["voice"]["voicestudio"]["max_chars"]
 
     def available(self) -> str | None:
-        if not self.base.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
-            return None if os.environ.get("VOICESTUDIO_URL") else "not local"
+        if not is_local_url(self.base):
+            return "not local (VoiceStudio must be on localhost, 127.0.0.1 or ::1)"
         status, _ = http("GET", f"{self.base}/v1/models", self.headers, timeout=3)
         return None if status == 200 else "not running (start the VoiceStudio app)"
 
@@ -293,7 +318,7 @@ class VoiceStudio:
     def voice_take(self, texts: list[str], voice: str, out: Path, first: int) -> tuple[list[str], str]:
         joined = "\n\n".join(texts)
         status, res = http(
-            "POST", f"{self.base}/v1/text-to-speech/{self.voice_id(voice)}/with-timestamps?output_format=pcm_24000",
+            "POST", f"{self.base}/v1/text-to-speech/{urllib.parse.quote(self.voice_id(voice), safe='')}/with-timestamps?output_format=pcm_24000",
             self.headers, self.body(joined),
         )
         if status != 200 or not isinstance(res, dict):
@@ -315,8 +340,8 @@ class ElevenLabs(VoiceStudio):
     def __init__(self) -> None:
         c = CONFIG["voice"]["elevenlabs"]
         self.base = c["url"].rstrip("/")
-        test = os.environ.get("PITCH_TEST_ELEVENLABS_URL", "")  # tests only, accepted only on 127.0.0.1
-        if test.startswith("http://127.0.0.1:"):
+        test = os.environ.get("PITCH_TEST_ELEVENLABS_URL", "")  # tests only, accepted only on the loopback host
+        if is_local_url(test):
             self.base = test.rstrip("/")
         key = env_key("ELEVENLABS_API_KEY")
         self.headers = {"xi-api-key": key} if key else {}
@@ -524,12 +549,14 @@ class OSVoice:
         if sysname == "Darwin":
             subprocess.run(["say", *(["-v", voice] if voice else []), "-o", str(dst), text], check=True)
         elif sysname == "Windows":
+            # Static script: the voice and output path travel in the environment and the text on stdin, never in the command.
             ps = (
                 "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-                + (f"$s.SelectVoice('{voice}'); " if voice else "")
-                + f"$s.SetOutputToWaveFile('{dst.with_suffix('.wav')}'); $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()"
+                "if ($env:PITCH_VOICE) { $s.SelectVoice($env:PITCH_VOICE) }; "
+                "$s.SetOutputToWaveFile($env:PITCH_OUT); $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()"
             )
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps], input=text, text=True, check=True)
+            env = {**os.environ, "PITCH_VOICE": voice, "PITCH_OUT": str(dst.with_suffix(".wav"))}
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], input=text, text=True, check=True, env=env)
             dst.with_suffix(".wav").rename(dst)
         else:
             exe = shutil.which("espeak-ng") or "espeak"

@@ -34,7 +34,7 @@ The craft, the move catalog and the style vocabularies are in `$SK/recipes/motio
 | | `quick` | `standard` (default) | `max` |
 |---|---|---|---|
 | Videos | one (`short` unless named) | `short` and `demo` (or what's named) | `short`, `teaser` and `demo` |
-| Reading | README, main screens or commands, docs index | all of `steps/read.md` | all of `steps/read.md`, plus decision records, issues, eval reports and the full git history |
+| Reading | README, main screens or commands, docs index | all of `steps/read.md` | all of `steps/read.md`, plus local decision records, eval reports and the full local git history (never GitHub issues or PR comments) |
 | Captures | 3 to 6 | 6 to 20 | up to 60, desktop and mobile widths |
 | Design | one direction | one direction, with the originality check | **two directions**, each shown as 3 stills side by side; pick the stronger, say why in the plan |
 | Music | synthesized, simple | synthesized, or the user's track | written for the cut, with hits on every scene change and a riser into the drop |

@@ -12,7 +12,7 @@
 // With `poster`, frame 0 shows the frame at that time (feeds use frame 0 as the thumbnail) and <out>.jpg is written.
 // AAC can overshoot the limiter on loud or sharp sounds, so the encoded file's true peak is measured and, if it is
 // over -1 dB, the audio is encoded again that much quieter (the picture is copied).
-// Needs ffmpeg on PATH. No network.
+// Needs ffmpeg on PATH. No network: http pages must be on localhost.
 const { app, BrowserWindow } = require("electron");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
@@ -25,6 +25,7 @@ const target = argv.find((a) => a.endsWith(".html") || a.startsWith("http"));
 if (!target) { console.error("usage: electron render.cjs <page.html | url> [--from S --to S]"); process.exit(2); }
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? Number(argv[i + 1]) : null; };
 const url = target.startsWith("http") ? target : pathToFileURL(path.resolve(target)).href;
+if (/^https?:/.test(url) && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)) { console.error("only localhost pages can be loaded, not " + new URL(url).hostname); process.exit(2); }
 const base = target.startsWith("http") ? process.cwd() : path.dirname(path.resolve(target));
 const SCALE = 2;
 app.commandLine.appendSwitch("force-device-scale-factor", String(SCALE));
@@ -41,7 +42,7 @@ function truePeak(file) {
 }
 
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 960, height: 540, useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false } });
+  const win = new BrowserWindow({ width: 960, height: 540, useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
   const watch = (w) => w.webContents.on("console-message", (e) => { if (e.level === "error") console.log("PAGE ERROR:", e.message); });
   watch(win);
   await win.loadURL(url);
@@ -80,7 +81,7 @@ app.whenReady().then(async () => {
   if (cfg.poster != null && !partial) {
     // The poster comes from a second, fresh copy of the page, so the main render only ever seeks forward.
     // (Seeking back after a later frame can leave fromTo/to tweens on the same property in a wrong state.)
-    const pw = new BrowserWindow({ width: Math.round(cfg.width / SCALE), height: Math.round(cfg.height / SCALE), useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false } });
+    const pw = new BrowserWindow({ width: Math.round(cfg.width / SCALE), height: Math.round(cfg.height / SCALE), useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
     watch(pw);
     await pw.loadURL(url);
     await pw.webContents.executeJavaScript("window.__ready");

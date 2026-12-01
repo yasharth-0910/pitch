@@ -14,7 +14,7 @@ Find the project's type in `recipes/capture.md` and follow its notes. Every type
 ```bash
 $E $SK/scripts/capture.cjs $OUT/work/shots.json
 ```
-- localhost and local files only;
+- localhost and local files only (local files must be inside the project; a remote staging host needs `"allow_hosts"` plus `--allow-remote`, only with the user's OK);
 - click and type steps run before the capture;
 - every shot gets a fresh, in-memory browser session;
 - each page is scanned for keys, tokens, emails and phone numbers first. A match skips the shot and names the pattern, never the value;

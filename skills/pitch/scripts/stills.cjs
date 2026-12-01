@@ -2,7 +2,7 @@
 // Usage: electron stills.cjs <page.html | url> <out dir> t1 t2 ...   (up to 10 times per sheet row of 5)
 // Vertical pages get the Shorts/Reels safe band drawn on the sheet: cyan = where text must stay
 // (y 13% to 80%), magenta = the right-hand button column in the lower half (keep text out).
-// Writes <out>/s-<t>.png and <out>/sheet.png. Needs ffmpeg. No network.
+// Writes <out>/s-<t>.png and <out>/sheet.png. Needs ffmpeg. No network: http pages must be on localhost.
 const { app, BrowserWindow } = require("electron");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -12,11 +12,12 @@ const { pathToFileURL } = require("node:url");
 const [target, outDir, ...times] = process.argv.slice(2).filter((a) => !a.startsWith("--") && !a.endsWith(".cjs") && a !== ".");
 times.sort((x, y) => x - y); // seek forward only, like the render, whatever order the times were given in
 const url = target.startsWith("http") ? target : pathToFileURL(path.resolve(target)).href;
+if (/^https?:/.test(url) && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)) { console.error("only localhost pages can be loaded, not " + new URL(url).hostname); process.exit(2); }
 fs.mkdirSync(outDir, { recursive: true });
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
 app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 960, height: 540, useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false } });
+  const win = new BrowserWindow({ width: 960, height: 540, useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
   win.webContents.on("console-message", (e) => { if (e.level === "error") console.log("PAGE ERROR:", e.message); });
   await win.loadURL(url);
   const js = (s) => win.webContents.executeJavaScript(s);

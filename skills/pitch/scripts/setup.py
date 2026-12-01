@@ -84,7 +84,7 @@ def install() -> None:
     if not pkg.exists():
         pkg.write_text(json.dumps({"name": "pitch-runtime", "private": True}, indent=1))
     print(f"installing {' '.join(CONFIG['runtime']['packages'])} into {RUNTIME} (about 100 MB download)")
-    subprocess.run(["npm", "install", "--prefix", str(RUNTIME), "--no-audit", "--no-fund", *CONFIG["runtime"]["packages"]], check=True)
+    subprocess.run(["npm", "install", "--prefix", str(RUNTIME), "--no-audit", "--no-fund", "--save-exact", *CONFIG["runtime"]["packages"]], check=True)
 
 
 def set_voice(name: str) -> None:

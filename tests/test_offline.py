@@ -22,6 +22,7 @@ import unittest
 import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SK = ROOT / "skills" / "pitch"
@@ -428,6 +429,87 @@ print("ok")
 def electron() -> str | None:
     e = subprocess.run([sys.executable, str(SCRIPTS / "setup.py"), "--electron"], capture_output=True, text=True)
     return e.stdout.strip() if e.returncode == 0 else None
+
+
+class HardeningTests(Base):
+    """Findings from the skills.sh security audit: lookalike hosts, PowerShell injection, env secrets, path escapes."""
+
+    def voice_mod(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import voice
+        return voice
+
+    def test_voicestudio_rejects_lookalike_hosts(self):
+        v = self.voice_mod()
+        for bad in ("http://localhost.evil.com", "http://127.0.0.1.evil.com:3900", "http://localhost@evil.com", "http://127.0.0.1:x@evil.com",
+                    "http://evil.com#@localhost", "ftp://localhost", "http://[::2]/", "localhost:3900"):
+            self.assertFalse(v.is_local_url(bad), bad)
+        for good in ("http://localhost:3900/elevenlabs", "https://127.0.0.1", "http://[::1]:3900"):
+            self.assertTrue(v.is_local_url(good), good)
+        with mock.patch.dict(os.environ, {"VOICESTUDIO_URL": "http://localhost.evil.com", "VOICESTUDIO_API_KEY": "k-not-real"}), \
+                mock.patch.object(v, "http") as sent:
+            vs = v.VoiceStudio()
+            self.assertEqual(vs.headers, {})  # the key is never attached to a lookalike host
+            self.assertIn("not local", vs.available())
+            sent.assert_not_called()  # and nothing is even requested from it
+        with mock.patch.dict(os.environ, {"VOICESTUDIO_URL": "http://127.0.0.1:3900", "VOICESTUDIO_API_KEY": "k-not-real"}):
+            self.assertEqual(v.VoiceStudio().headers, {"xi-api-key": "k-not-real"})
+
+    def test_powershell_gets_voice_and_path_only_through_env(self):
+        v = self.voice_mod()
+        evil_voice, evil_text = "Zira'); Remove-Item -Recurse C:\\x; ('", "hi $(calc) `\"; calc"
+        dst = Path(tempfile.mkdtemp(prefix="pitch-test-")) / "it's $(calc).aiff"
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen.update(argv=argv, **kw)
+            dst.with_suffix(".wav").write_bytes(b"")  # _say renames it afterwards
+            return subprocess.CompletedProcess(argv, 0)
+
+        with mock.patch.object(v.platform, "system", return_value="Windows"), mock.patch.object(v.subprocess, "run", fake_run):
+            v.OSVoice()._say(evil_text, evil_voice, dst)
+        self.assertIsInstance(seen["argv"], list)
+        self.assertFalse(seen.get("shell"))
+        script = seen["argv"][-1]
+        for secret in (evil_voice, evil_text, str(dst), dst.name, "Remove-Item"):
+            self.assertNotIn(secret, script)  # never interpolated into the command
+        self.assertEqual(seen["input"], evil_text)
+        self.assertEqual(seen["env"]["PITCH_VOICE"], evil_voice)
+        self.assertEqual(seen["env"]["PITCH_OUT"], str(dst.with_suffix(".wav")))
+
+    def run_term(self, spec: dict, **env) -> subprocess.CompletedProcess:
+        p = self.tmp / "session.json"
+        p.write_text(json.dumps(spec))
+        return subprocess.run([sys.executable, str(SCRIPTS / "term.py"), str(p)], check=False, capture_output=True, text=True, env={**os.environ, **env})
+
+    def test_term_strips_secrets_from_recorded_env(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import term
+        env = {"PATH": "/bin", "HOME": "/h", "TERM": "xterm", "LANG": "C", "VIRTUAL_ENV": "/v", "PYTHONPATH": "/p", "MY_API_KEY": "1", "GH_TOKEN": "2",
+               "DB_PASSWORD": "3", "SSH_AUTH_SOCK": "4", "AWS_REGION": "5", "GITHUB_ACTOR": "6", "GEMINI_MODEL": "7", "ELEVENLABS_X": "8",
+               "openai_org": "9", "ANTHROPIC_BASE_URL": "10", "aws_profile": "11", "CLIENT_SECRET": "12", "TLS_CREDENTIALS": "13"}
+        self.assertEqual(set(term.safe_env(env)), {"PATH", "HOME", "TERM", "LANG", "VIRTUAL_ENV", "PYTHONPATH"})
+        r = self.run_term({"steps": [{"cmd": "printf '<%s|%s|%s>' \"$PITCH_PLAIN\" \"$OPENAI_API_KEY\" \"$MY_SECRET_THING\""}], "out": "rec/e.rec.json"},
+                          PITCH_PLAIN="kept", OPENAI_API_KEY="not-a-real-key", MY_SECRET_THING="nope")
+        out = "".join(t for _, t in json.loads((self.tmp / "rec" / "e.rec.json").read_text())["steps"][0]["events"])
+        self.assertIn("<kept||>", out, r.stdout + r.stderr)
+
+    def test_term_refuses_paths_that_escape(self):
+        step = [{"cmd": "echo hi"}]
+        outside = Path(tempfile.mkdtemp(prefix="pitch-outside-"))
+        (self.tmp / "link").symlink_to(outside)
+        (self.tmp / "etc-link").symlink_to("/etc")  # temp folders are allowed as a cwd, so this one has to leave them
+        for name, spec in {"dotdot cwd": {"cwd": "../../../..", "steps": step}, "absolute cwd": {"cwd": "/etc", "steps": step},
+                           "symlinked cwd": {"cwd": "etc-link", "steps": step},
+                           "dotdot out": {"steps": step, "out": "../../../../escaped.rec.json"},
+                           "symlinked out": {"steps": step, "out": "link/escaped.rec.json"},
+                           "dotdot path": {"path": ["../../../../usr/bin"], "steps": step}}.items():
+            r = self.run_term(spec)
+            self.assertNotEqual(r.returncode, 0, name)
+            self.assertIn("refused", r.stdout + r.stderr, name)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse((self.tmp / "session.rec.json").exists())
+        self.assertEqual(self.run_term({"steps": step, "out": "ok/s.rec.json"}).returncode, 0)  # inside the session folder still works
 
 
 class BrowserTests(unittest.TestCase):

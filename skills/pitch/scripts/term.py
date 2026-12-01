@@ -13,6 +13,11 @@ Safety:
 - Steps run with the cwd given (use a temp copy or a samples folder, not the user's real data).
 - Commands that look destructive or outward-facing (rm -rf, sudo, git push, deploy, publish, apply,
   DROP TABLE, curl | sh ...) are refused unless the step says "checked": true after the user agreed.
+- The recorded commands get a cleaned copy of the environment: anything that looks like a key, token, secret,
+  password or credential (and AWS_, GITHUB_, GEMINI_, ELEVENLABS_, OPENAI_, ANTHROPIC_ variables) is left out.
+  Values the session lists under "env" are passed as written.
+- "cwd", "path" and "out" must resolve (symlinks and .. included) inside the project (the folder term.py is run
+  from) or the session.json folder; "cwd" may also be inside the system temp folder (a sandbox copy).
 - Output is scanned with scan.json; a match drops that step from the recording and names the pattern
   (never the value). "allow": [...] lets a checked fake value through.
 """
@@ -26,6 +31,7 @@ import select
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -37,6 +43,20 @@ RISKY = re.compile(
     r"\b(curl|wget)\b[^|]*\|\s*(sh|bash)|\bmkfs|\bdd\s+if=|\bchmod\s+-R|\bnpm\s+publish|\bpip\s+install|\bshutdown|\breboot)",
     re.IGNORECASE,
 )
+
+
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH|^(AWS|GITHUB|GEMINI|ELEVENLABS|OPENAI|ANTHROPIC)_", re.IGNORECASE)
+
+
+def safe_env(environ: dict) -> dict:
+    """A copy of the environment without anything that looks like a secret (PATH, HOME, TERM, LANG ... stay)."""
+    return {k: v for k, v in environ.items() if not SECRET_NAME.search(k)}
+
+
+def inside(p: Path, roots: list[Path]) -> bool:
+    """True when p, with symlinks and .. resolved, is one of the roots or below one."""
+    p = p.resolve()
+    return any(p == r or r in p.parents for r in roots)
 
 
 def scan(text: str, allow: list[str]) -> list[str]:
@@ -101,9 +121,15 @@ def main() -> None:
     spec = json.loads(spec_path.read_text())
     base = spec_path.parent
     cwd = (base / spec.get("cwd", ".")).resolve()
+    project = [Path.cwd().resolve(), base.resolve()]
+    if not inside(cwd, project + [Path(tempfile.gettempdir()).resolve()]):
+        sys.exit(f"refused: cwd {cwd} is outside the project and the session folder. Use a folder inside the project or a sandbox copy.")
     cols, rows = spec.get("cols", 96), spec.get("rows", 26)
-    env = {**os.environ, "TERM": "xterm-256color", "COLUMNS": str(cols), "LINES": str(rows), "FORCE_COLOR": "1", **spec.get("env", {})}
+    env = {**safe_env(os.environ), "TERM": "xterm-256color", "COLUMNS": str(cols), "LINES": str(rows), "FORCE_COLOR": "1", **spec.get("env", {})}
     if spec.get("path"):  # folders to put first on PATH, relative to session.json (e.g. a sandbox bin/ with shims)
+        for d in spec["path"]:
+            if not inside(base / d, project):
+                sys.exit(f"refused: path entry {d!r} is outside the project and the session folder.")
         env["PATH"] = os.pathsep.join([str((base / d).resolve()) for d in spec["path"]] + [env.get("PATH", "")])
     rec = {"cols": cols, "rows": rows, "steps": []}
     for step in spec["steps"]:
@@ -125,13 +151,15 @@ def main() -> None:
             continue
         rec["steps"].append({"cmd": cmd, "exit": code, "events": events, "duration": events[-1][0] if events else 0})
         print(f"recorded `{cmd}`: exit {code}, {len(events)} chunks, {rec['steps'][-1]['duration']:.2f} s")
-    out = base / spec.get("out", spec_path.stem + ".rec.json")
+    out = (base / spec.get("out", spec_path.stem + ".rec.json")).resolve()
+    if not inside(out, project):
+        sys.exit(f"refused: out {out} is outside the project and the session folder. Nothing written.")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rec, ensure_ascii=False))
     # Same data as a script, since pages opened over file:// cannot fetch JSON: window.REC["<name>"].
     name = out.name.split(".")[0]
     out.with_name(name + ".rec.js").write_text(f"(window.REC = window.REC || {{}})[{json.dumps(name)}] = {json.dumps(rec, ensure_ascii=False)};\n")
-    print(f"wrote {out.relative_to(base)} and {name}.rec.js ({len(rec['steps'])} of {len(spec['steps'])} steps)")
+    print(f"wrote {os.path.relpath(out, base)} and {name}.rec.js ({len(rec['steps'])} of {len(spec['steps'])} steps)")
 
 
 if __name__ == "__main__":

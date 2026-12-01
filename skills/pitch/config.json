@@ -103,8 +103,8 @@
   },
   "runtime": {
     "packages": [
-      "electron",
-      "gsap"
+      "electron@45.5.0",
+      "gsap@3.15.1"
     ]
   }
 }

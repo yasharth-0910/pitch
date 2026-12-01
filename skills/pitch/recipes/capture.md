@@ -22,7 +22,7 @@
    - Capture at 1440x900; at 430x932 too if the mobile layout is worth showing in a `short`.
 4. **Capture:** `$E $SK/scripts/capture.cjs $OUT/work/shots.json`. Each shot gets a fresh, in-memory browser session (no carried-over storage). Raise `"wait"` for pages that fade content in. Use `"read"` to save values shown on the page to `captures.json`, so any fact on screen can be checked.
    - A skipped shot names a pattern (key, token, email, phone). Switch to demo data. Use `"allow"` only after the user confirms the value is fake.
-   - Pages that aren't local are refused unless the user adds their own staging host to `"allow_hosts"`.
+   - Pages that aren't local are refused unless the user adds their own staging host to `"allow_hosts"` and `--allow-remote` is passed on the command line.
    - Hide dev-server overlays (like the Next.js dev badge) and scrollbars: add this as the last step of each shot, then check the screenshot.
      `"(()=>{const s=document.createElement('style');s.textContent='nextjs-portal{display:none!important}::-webkit-scrollbar{display:none}';document.head.append(s)})()"`
 5. **Stop the server** by its process id.

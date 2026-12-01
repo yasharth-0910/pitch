@@ -2,6 +2,8 @@
 
 **Real builds. Honest launch videos.**
 
+Showcase: https://pitch.yasharth.xyz/
+
 https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
 Pitch is an agent skill that makes launch videos from your actual project. Your coding agent reads the repo, runs the thing, records what it really does, and turns that into a vertical Short, a landscape teaser or a voiced walkthrough. Each video gets a look designed from the project itself, and a soundtrack written for it.
@@ -46,7 +48,7 @@ codex plugin add pitch@pitch
 
 **Other agents that read Agent Skills** (Cursor, Gemini CLI, Antigravity, opencode, Copilot)
 ```bash
-npx skills add https://github.com/yasharth-0910/pitch
+npx skills add yasharth-0910/pitch
 ```
 
 **By hand** (Claude Code's folder shown)
@@ -192,7 +194,7 @@ Every script works without an agent and explains its options at the top of the f
 |---|---|
 | `runtime not installed` | `python3 scripts/setup.py --install` |
 | a screenshot was "skipped" | the page showed something that looks like a key, token, email or phone number; use demo data, or allow the pattern for that shot once you've confirmed it's fake |
-| "not local" when capturing | only localhost and local files are captured; add your own staging host to `"allow_hosts"` in `shots.json` if you mean it |
+| "not local" when capturing | only localhost and local files are captured; list your own staging host in `"allow_hosts"` in `shots.json` and pass `--allow-remote` if you mean it |
 | the voice sounds robotic | that's the system voice; start VoiceStudio or set a Gemini key, then `voice.py try` a few voices |
 | `no Gemini budget left today` | the free tier resets at midnight Pacific; use VoiceStudio or the system voice meanwhile |
 | the first music run is slow | uv is fetching numpy, once |

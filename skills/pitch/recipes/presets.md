@@ -6,16 +6,18 @@ Neither dial changes the rules (real material, honesty, privacy, the budget), an
 
 ## Motion
 
-| | `calm` | `bold` (default) | `wild` |
-|---|---|---|---|
-| Feel | a clear walkthrough, trustworthy | a modern launch video | a high-energy hype reel, kinetic and loud |
-| Scenes per 20 s | 3 to 4 | 5 to 6 | 8 to 12 (cuts every beat or half beat at the peak) |
-| Cuts | fades and gentle slides | mask wipes, line reveals, snappy camera moves | hard cuts, whip pans, flips, zoom-throughs |
-| Type | captions word by word, settled | big captions, line reveals, one moving accent | kinetic type: words slam in on beats, frame-filling type, outline/stroke text, marquees |
-| Camera on screenshots | slow push-ins | fast moves that land on beats | punches on hits, speed ramps, split screens and grids of the real screens |
-| Hits | none or one | one per section | flashes on the drop, shakes on stamps, glitch on reveals |
-| Sound | soft bed | beat-led, hits on cuts | driving, risers into drops, a hit on every big move |
-| Best for | `demo`, tutorials, serious tools | `short`, `teaser` | `teaser`, launches, social |
+The craft, the move catalog and the style vocabularies are in `$SK/recipes/motion.md`; read it at every level. At every level, a video uses only 2 or 3 move families: the dial changes how densely they're used, not how many kinds of effect appear.
+
+| | `calm` | `bold` (default) | `wild` | `insane` |
+|---|---|---|---|---|
+| Feel | a clear walkthrough, trustworthy | a modern launch video | a high-energy hype reel, kinetic and loud | the densest motion design Pitch does: 2 or 3 move families, layered on most beats, texture always on, a peak that hits hard |
+| Scenes per 20 s | 3 to 4 | 5 to 6 | 8 to 12 (cuts every beat or half beat at the peak) | 10 to 16, cuts on beats and half beats through the peak |
+| Cuts | fades and gentle slides | mask wipes, line reveals, snappy camera moves | hard cuts, whip pans, flips, zoom-throughs | the chosen transitions, two moves per beat at the peak |
+| Type | captions word by word, settled | big captions, line reveals, one moving accent | kinetic type: words slam in on beats, frame-filling type, outline/stroke text, marquees | kinetic type as the main layer: slams, stretches, scrambles, marquees behind the real screens |
+| Camera on screenshots | slow push-ins | fast moves that land on beats | punches on hits, speed ramps, split screens and grids of the real screens | constant movement: 3D tilts, parallax layers, focus pulls, punches on hits |
+| Hits | none or one | one per section | flashes on the drop, shakes on stamps, glitch on reveals | every strong cue, from the chosen energy moves; backgrounds react to the music |
+| Sound | soft bed | beat-led, hits on cuts | driving, risers into drops, a hit on every big move | driving, with sound effects on almost every move |
+| Best for | `demo`, tutorials, serious tools | `short`, `teaser` | `teaser`, launches, social | hype launches and social clips; never for `demo` unless asked |
 
 `$SK/blocks/motion.js` has the moves, all seekable and repeatable: `punch`, `shake`, `flash`, `whip`, `slam`, `glitch`, `flip`, `marquee`, `through`. Load it in `scene.html` after gsap. Design passes may add their own moves; keep them as pure functions of time.
 
@@ -32,7 +34,7 @@ Neither dial changes the rules (real material, honesty, privacy, the budget), an
 | | `quick` | `standard` (default) | `max` |
 |---|---|---|---|
 | Videos | one (`short` unless named) | `short` and `demo` (or what's named) | `short`, `teaser` and `demo` |
-| Reading | README, main screens or commands, docs index | step 1 in full | step 1 in full, plus decision records, issues, eval reports and the full git history |
+| Reading | README, main screens or commands, docs index | all of `steps/read.md` | all of `steps/read.md`, plus decision records, issues, eval reports and the full git history |
 | Captures | 3 to 6 | 6 to 20 | up to 60, desktop and mobile widths |
 | Design | one direction | one direction, with the originality check | **two directions**, each shown as 3 stills side by side; pick the stronger, say why in the plan |
 | Music | synthesized, simple | synthesized, or the user's track | written for the cut, with hits on every scene change and a riser into the drop |
@@ -48,7 +50,7 @@ At any effort, stop and ask the user before anything the dials don't cover: inst
 |---|---|
 | `/pitch` | everything from the user's words; defaults `bold`, `standard`, `short` + `demo` |
 | `/reel-short` | type `short`, motion `bold`, effort `standard` |
-| `/reel-hype` | types `short` + `teaser`, motion `wild`, effort `standard` |
+| `/reel-hype` | types `short` + `teaser`, motion `wild`, effort `standard` (say "insane" for the maximum) |
 | `/reel-demo` | type `demo`, motion `calm`, effort `standard`, voice on |
 
 Anything the user says on top wins: `/reel-hype quick`, `/reel-demo wild`, `/reel-short max with my track`.

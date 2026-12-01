@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -214,6 +215,34 @@ class VoiceTests(Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.tmp / "demo-output" / "voice-tries" / "voicestudio-fakevoice01.wav").exists())
 
+    def test_captions_from_voice_word_times(self):
+        s = self.script()
+        self.run_voice("speak", str(s), "--provider", "voicestudio")
+        meta = json.loads((s.with_name("short-vo") / "meta.json").read_text())
+        self.assertEqual([w[0] for w in meta["words"]["1"]], LINES[1].split())
+        r = subprocess.run([sys.executable, str(SCRIPTS / "captions.py"), str(s)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(s.with_name("short-words.json").read_text())
+        self.assertEqual({ln["mode"] for ln in d["lines"]}, {"voice"})
+        line = d["lines"][2]
+        self.assertAlmostEqual(line["t0"], 10.3, delta=0.15)  # the line starts at t=10.3 in the script
+        ts = [w["t0"] for w in line["words"]]
+        self.assertEqual(ts, sorted(ts))
+        self.assertTrue((s.with_name("short-words.js")).read_text().startswith("window.WORDS = "))
+
+    def test_captions_fallbacks_without_voice(self):
+        s = self.script()  # no clips at all
+        r = subprocess.run([sys.executable, str(SCRIPTS / "captions.py"), str(s)], capture_output=True, text=True)
+        d = json.loads(s.with_name("short-words.json").read_text())
+        self.assertEqual({ln["mode"] for ln in d["lines"]}, {"even"}, r.stdout)
+        for ln, src in zip(d["lines"], json.loads(s.read_text())["lines"]):
+            self.assertAlmostEqual(ln["t0"], src["t"], delta=0.01)
+        subprocess.run([sys.executable, str(SCRIPTS / "captions.py"), str(s), "--bpm", "120", "--per", "half"], capture_output=True, text=True)
+        d = json.loads(s.with_name("short-words.json").read_text())
+        self.assertEqual({ln["mode"] for ln in d["lines"]}, {"beat"})
+        starts = [w["t0"] for w in d["lines"][0]["words"]]
+        self.assertTrue(all(abs((b - a) - 0.25) < 1e-6 for a, b in zip(starts, starts[1:])))  # half beats at 120 BPM
+
     def test_none_provider(self):
         r = self.run_voice("speak", str(self.script()), "--provider", "none")
         self.assertEqual(r.returncode, 0)
@@ -282,6 +311,78 @@ class ToolTests(Base):
         rows = [r for _, _, text in subtitles.cues(p) for r in text.split("\n")]
         self.assertGreater(min(len(r.split()) for r in rows), 1, rows)
 
+    def test_sfx_set_is_small_and_indexed(self):
+        d = SK / "assets" / "sfx"
+        idx = json.loads((d / "index.json").read_text())
+        files = sorted(p.stem for p in d.glob("*.ogg"))
+        self.assertEqual(sorted(idx), files)
+        self.assertLess(sum(p.stat().st_size for p in d.iterdir()), 1_500_000)
+        self.assertTrue(all("CC0" in v["source"] for v in idx.values()))
+
+    def test_captions_block_renders_by_time(self):
+        js = (SK / "blocks" / "captions.js").read_text()
+        words = {"lines": [{"t0": 1.0, "t1": 2.2, "words": [{"w": "Ship", "t0": 1.0, "t1": 1.3}, {"w": "it", "t0": 1.4, "t1": 1.6}, {"w": "today.", "t0": 1.7, "t1": 2.2}]}]}
+        code = (
+            "const vm=require('vm');const ctx={window:{}};vm.createContext(ctx);"
+            f"vm.runInContext({json.dumps(js)},ctx);"
+            "const el={style:{},dataset:{},innerHTML:'',prepend(){},querySelector(){return null}};"
+            f"const c=ctx.window.Captions.mount(el,{json.dumps(words)},{{style:'karaoke'}});"
+            "const out=[];for(const t of [0.2,1.45,3.5]){c.render(t);out.push(el.innerHTML);}console.log(JSON.stringify(out));"
+        )
+        r = subprocess.run(["node", "-e", code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        before, during, after = json.loads(r.stdout)
+        self.assertEqual(before, "")                       # nothing before the line
+        self.assertIn('class="cw on"', during)              # "it" is the spoken word at 1.45 s
+        self.assertIn(">it<", during.split('class="cw on"')[1][:60])
+        self.assertIn('class="cw past"', during)            # "Ship" already spoken
+        self.assertEqual(after, "")                         # gone after the line
+
+    @unittest.skipUnless(shutil.which("uv"), "uv not installed")
+    def test_compose_genres(self):
+        out = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        for genre in ("house", "calm"):
+            r = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / "compose.py"), "--genre", genre,
+                                "--seconds", "8", "--drop-at", "3", "--seed", "5", "--out", str(out / f"{genre}.wav")],
+                               capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            cues = json.loads((out / f"{genre}.cues.json").read_text())
+            self.assertGreaterEqual(cues["drop"], 3.0)
+            self.assertAlmostEqual(cues["drop"] / cues["bar"], round(cues["drop"] / cues["bar"]), places=3)  # on a bar line
+            self.assertAlmostEqual(wav_len(out / f"{genre}.wav"), 8.0, delta=0.01)
+            err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(out / f"{genre}.wav"), "-af", "volumedetect", "-f", "null", "-"],
+                                 capture_output=True, text=True).stderr
+            self.assertLess(float(re.search(r"max_volume: (-?[\d.]+)", err).group(1)), -0.5)
+            self.assertGreater(float(re.search(r"mean_volume: (-?[\d.]+)", err).group(1)), -30)
+        a = (out / "house.wav").read_bytes()
+        subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / "compose.py"), "--genre", "house",
+                        "--seconds", "8", "--drop-at", "3", "--seed", "5", "--out", str(out / "again.wav")], capture_output=True, timeout=300)
+        self.assertEqual(a, (out / "again.wav").read_bytes())  # same seed, same piece
+
+    @unittest.skipUnless(shutil.which("uv"), "uv not installed")
+    def test_compose_hype_warm_lead_and_second_half(self):
+        # The hype lead is low-passed (no piercing bell), and the main section's second half is a real variation:
+        # bars two apart in the same half have nearly the same low-mid rhythm, bars across the halves do not.
+        probe = f"""
+import sys; sys.path.insert(0, {str(SCRIPTS)!r})
+import numpy as np, compose as c
+rng = np.random.default_rng(1)
+def hi(x):
+    s = np.abs(np.fft.rfft(x)) ** 2; f = np.fft.rfftfreq(len(x), 1 / c.SR); return s[f > 3000].sum() / s.sum()
+assert hi(c.warm(rng, c.hz(57), 0.5)) < hi(c.bell(rng, c.hz(57), 0.5)) / 100
+audio, cues = c.compose("hype", 18, 3.43, None, "A", None, 8)
+bar, sx = cues["bar"], int(cues["bar"] / 16 * c.SR)
+band = c.fir(c.fir(audio.mean(axis=1), 1500), 150, high=True)
+def env(b):
+    seg = band[int(b * bar * c.SR): int(b * bar * c.SR) + 16 * sx]; return np.sqrt((seg.reshape(16, sx) ** 2).mean(1))
+r = lambda a, b: float(np.corrcoef(env(a), env(b))[0, 1])
+same, cross = [r(2, 4), r(3, 5)], [r(2, 6), r(3, 7), r(4, 8)]  # drop on bar 2, second half from bar 6
+assert min(same) > 0.7 and max(cross) < 0.6, (same, cross)
+print("ok")
+"""
+        p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", probe], capture_output=True, text=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_terminal_split_escape_codes(self):
         js = (SK / "blocks" / "terminal.js").read_text()
         rec = {"cols": 40, "rows": 5, "steps": [{"cmd": "x", "events": [[0.1, "a \x1b[3"], [0.2, "1mred\x1b["], [0.3, "0m b"]]}]}
@@ -338,6 +439,26 @@ window.__seek = (t) => { tl.seek(t, false); return new Promise((r) => requestAni
         self.assertLess(center(0), 40)      # frame 0 is the poster (box gone)
         self.assertGreater(center(10), 200)  # at 1 s the box is fully visible
         self.assertLess(center(35), 40)      # at 3.5 s it is gone again
+
+    def test_render_mixes_sound_effects(self):
+        gsap = SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js"
+        (self.tmp / "gsap.min.js").write_bytes(gsap.read_bytes())
+        (self.tmp / "p.html").write_text("""<!doctype html><html><body style="margin:0;background:#000"><script src="gsap.min.js"></script><script>
+const tl = gsap.timeline({ paused: true }).set({}, {}, 3);
+window.__render = { width: 160, height: 90, fps: 10, out: "o.mp4", sfx: [{ name: "hit-heavy", t: 1.5, gain: 1 }, { name: "missing-sound", t: 2 }] };
+window.__duration = tl.duration(); window.__ready = Promise.resolve(true);
+window.__seek = (t) => { tl.seek(t, false); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(self.tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        self.assertIn("sound effect not found: missing-sound", r.stdout, r.stdout + r.stderr)
+
+        def peak(a: float) -> float:
+            err = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(a), "-t", "0.4", "-i", str(self.tmp / "o.mp4"), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+                                 capture_output=True, text=True).stderr
+            return float(re.search(r"max_volume: (-?[\d.]+)", err).group(1))
+
+        self.assertLess(peak(0.5), -60)    # silence before the hit
+        self.assertGreater(peak(1.5), -12)  # the hit at 1.5 s
 
     def test_capture_fresh_session_and_read(self):
         (self.tmp / "s.html").write_text("""<h1 id="n"></h1><script>const k="v";localStorage.setItem(k,String(Number(localStorage.getItem(k)||0)+1));

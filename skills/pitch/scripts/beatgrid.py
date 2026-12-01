@@ -1,9 +1,12 @@
 """Beat grid of a music track, so scene cuts can land on beats and a reveal on the drop.
 
-Usage: uv run --no-project --with numpy python beatgrid.py <track.(mp3|m4a|wav)> [--drop-at S]
+Usage: uv run --no-project --with numpy python beatgrid.py <track.(mp3|m4a|wav)> [--drop-at S] [--envelope out.js [--fps 30]]
 Prints BPM, beat length, the first beat, a bar-by-bar energy chart and drop candidates
 (the three biggest bar-to-bar rises in kick/bass energy; listen and pick one). With --drop-at S it prints the
 audioFrom value that puts the drop at S seconds into the video (use it in __render).
+With --envelope it also writes the track's energy per video frame (0..1, smoothed; low band and full band) as a
+script setting window.ENV = {fps, values, bass}, for Motion.react() (audio-reactive visuals). Times are track
+times: pass offset = audioFrom to Motion.react.
 Writes nothing. No network. Needs ffmpeg.
 """
 
@@ -62,6 +65,24 @@ def main() -> None:
         mark = "  <- drop candidate" if any(abs(s - c) < 1e-6 for c in cands) else ""
         print(f"bar {i:3d} {s:7.3f} s  bass {'#' * int(30 * energy[i] / top):30s} onsets {loud[i]:6.1f}{mark}")
     print("drop candidates (s): " + ", ".join(f"{c:.3f}" for c in cands) + f"; bar lines are first + k * {bar:.4f}")
+    if "--envelope" in sys.argv:
+        out = sys.argv[sys.argv.index("--envelope") + 1]
+        efps = int(sys.argv[sys.argv.index("--fps") + 1]) if "--fps" in sys.argv else 30
+        hop = SR / efps
+        n_out = int(len(x) / hop)
+        rms = np.array([np.sqrt(np.mean(x[int(i * hop): int((i + 1) * hop)] ** 2) + 1e-12) for i in range(n_out)])
+        lt = np.arange(len(low)) / fps
+        bass = np.interp(np.arange(n_out) / efps, lt, low)
+
+        def norm(v: np.ndarray) -> list[float]:
+            v = np.convolve(v, np.ones(3) / 3, mode="same")  # light smoothing so visuals don't flicker
+            lo, hi = np.percentile(v, 5), np.percentile(v, 99)
+            return [round(float(min(1, max(0, (e - lo) / (hi - lo + 1e-9)))), 3) for e in v]
+
+        import json
+        with open(out, "w") as f:
+            f.write("window.ENV = " + json.dumps({"fps": efps, "values": norm(rms), "bass": norm(bass)}) + ";\n")
+        print(f"wrote {out}: {n_out} frames of energy at {efps} fps")
     if drop_at is not None:
         for c in cands:
             if c >= drop_at:

@@ -1,0 +1,42 @@
+# Step 5: Build the scenes
+
+For each video:
+1. Copy `$SK/template/` to `$OUT/work/<type>/`.
+2. Copy in fresh from the skill, every time: `$SK/runtime/node_modules/gsap/dist/gsap.min.js`, `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`), the captures (`shots/`), recordings (`.rec.js`), word timings (`-words.js`), local font files and the music.
+3. Set `CONFIG` in `scene.js`:
+   - size and fps from `config.json`;
+   - `out: "../../<type>.mp4"`;
+   - `music`, `audioFrom`, `bpm` (from the composer's cues or `beatgrid.py`);
+   - `poster`.
+4. Write the design into the CSS.
+5. Replace the example scenes.
+
+## Helpers
+
+These are mechanics only; their look and motion come from the design.
+
+| Helper | What it does | Reference |
+|---|---|---|
+| `crop()` | camera moves on a screenshot | |
+| `ringAt()` | puts the project's mark on an exact UI element | |
+| `capIn` / `capOut` | captions word by word, with `WORD_IN` / `WORD_OUT` | |
+| `typeIn` | typing | |
+| `show` | switches screenshots | |
+| `b(n)` | the time of beat n | |
+| `sfx(name, t)` | a sound effect at a time | `recipes/sound.md` |
+| `Motion.*` | the move catalog | `recipes/motion.md` |
+| `Terminal.mount` | plays back a terminal recording | `recipes/capture.md` |
+| `Captions.mount` | word-synced captions | `recipes/captions.md` |
+
+## Craft
+
+- **The hook decides everything.** Lead with the viewer's problem or the product's most surprising true detail.
+- **Clear to a stranger.** After one viewing they know what it does, who it's for and where to get it. Name the product early.
+- **Show it working:** cursor moves, typing, results appearing, zooms into the moment that matters.
+- **Readable.** Each line stays settled about 0.3 s per word. `short` captions are 68 to 84 px at 1080 wide.
+- **`short` safe zone:** readable text only between 13% and 80% of the height, and out of the right 140 px in the lower half.
+- **Transitions:** the old content goes out, then the new comes in. No muddy crossfades of two busy layouts.
+- **Masks contain their scene:** everything a mask (iris, mask wipe, shutter) reveals lives inside the masked element. Anything outside it (an SVG overlay, a canvas) starts after the reveal ends.
+- **Every frame is postable,** the poster above all.
+
+Preview by opening `scene.html` in a browser, or `scene.html?t=12.5` for one frame.

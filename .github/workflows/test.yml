@@ -20,5 +20,6 @@ jobs:
           node-version: "22"
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: astral-sh/setup-uv@v6
       - name: Offline tests (no network voices, no keys; browser tests skip without the runtime)
         run: python3 -m unittest discover -s tests -v

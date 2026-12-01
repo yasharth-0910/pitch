@@ -1,34 +1,48 @@
 # Music
 
-**Order:**
+Three ways to score a video, in this order of preference unless the user says otherwise:
 
-1. **A track the user gives.**
-2. **A synthesized track** written for this video.
-3. **None.**
+1. **The user's own track.** They choose it and are responsible for its license.
+2. **A composed track** from `compose.py`: written for this video, from a seed. It has no samples and no license, nothing for Content ID to claim, and no two videos share it.
+3. **No music**, for silent loops, or a voice with nothing under it.
 
-**Never download music on your own.** The user picks the source and is responsible for its license (for example a royalty-free library they trust, YouTube Audio Library, or their own). Record the source and license in the plan and in the video description.
+**Never download music on your own.** If the user wants a library track, they pick and download it (for example YouTube Audio Library, a royalty-free library they trust, or their own). Record the source and the license in the plan and in the video's description.
+
+## Composing a track
+
+```bash
+uv run --no-project --with numpy python $SK/scripts/compose.py --list
+uv run --no-project --with numpy python $SK/scripts/compose.py --genre house --seconds 22 --drop-at 4 --seed 3 --out $OUT/work/short/music.wav
+```
+
+| Genre | BPM | For |
+|---|---|---|
+| `house` | 124 | four-on-the-floor, pumping, confident: launches, product reveals, Shorts |
+| `synthwave` | 100 | neon retro, driving bass, big snare: dev tools, games, night-mode products |
+| `lofi` | 84 | warm, dusty, swung: personal projects, writing tools, calm demos |
+| `cinematic` | 90 | drums and strings, an epic swell: big claims, teasers, trailers |
+| `hype` | 140 | half-time 808s, hi-hat rolls, a hard drop: `wild` and `insane` edits |
+| `chiptune` | 150 | 8-bit squares and arps, playful: games, retro, fun tools |
+| `calm` | 80 | soft pads, gentle plucks, no hard drums: under a voice-over, tutorials |
+| `bright` | 116 | uplifting pop plucks and claps: consumer apps, friendly products |
+
+How it's built:
+- **Arrangement:** an intro, a build with a riser and a snare roll, the drop on the first bar line at or after `--drop-at`, the main section with a melody that varies every other bar, and an ending that resolves on the last bar.
+- **Sync:** it writes `music.cues.json` next to the track, with the tempo, beat, bar times, the drop and the sections. Put `bpm` into `CONFIG.bpm`, keep `audioFrom: 0`, and every `b(n)` lands on the track's beats; put the reveal at `cues.drop`.
+- **Loudness:** about -14 LUFS, peaks near -1.5 dBFS. `mix.py` normalizes again when a voice is added.
+- **Picking:** choose the genre from the design pass (the mood, the motion level), not by habit. Change `--seed` until the melody fits. At effort `standard` and up, offer the user two seeds or two genres as short clips before rendering.
+- **Requirements:** numpy, through `uv run --no-project --with numpy` (never plain `uv run` inside a project: it would create `.venv/` and `uv.lock` there). The first run downloads numpy once.
 
 ## A user's track
 
 ```bash
-uv run --no-project --with numpy python $SK/scripts/beatgrid.py <track> --drop-at 4
+uv run --no-project --with numpy python $SK/scripts/beatgrid.py <track> --drop-at 4 [--envelope $OUT/work/short/env.js]
 ```
 
 - **Output:** tempo, beat length, the first beat, a bar-by-bar bass chart and up to 3 drop candidates. Pick the drop the structure needs; the user can tell you which one they hear.
 - **Use it:** set `CONFIG.bpm`, `CONFIG.music` (copy the file next to `scene.html`) and `CONFIG.audioFrom` (the printed value). Every cut then sits on `b(n)`.
-- **Requirements:** `beatgrid.py` needs numpy. Use `uv run --no-project --with numpy python ...` (never plain `uv run` inside the project: it would create `.venv/` and `uv.lock` there), or `pip install numpy` with the user's OK. The first run downloads numpy once.
-
-## A synthesized track
-
-Write `$OUT/work/music.py` for this video, starting from `$SK/reference/music_example.py`, and make it this project's:
-- tempo from the plan;
-- a key and instruments that fit the subject and the design's mood (do not reuse the example's sound);
-- drums, bass, melody and the hits on scene cuts all on one beat grid from frame 0;
-- a soft, real mix: effects under the music, nothing harsh, about -16 LUFS;
-- the exact length of the video, with a 0.6 s fade at the end.
-
-Run it with `uv run --no-project --with numpy python music.py`, render to `music.wav` next to `scene.html`, and set `CONFIG.music`. Measure its loudness with `ffmpeg -hide_banner -i music.wav -af ebur128 -f null -` (the summary's `I:` line); `mix.py` normalizes it anyway when a voice is added.
+- **`--envelope`** writes the track's energy per frame for audio-reactive visuals (`Motion.react`, with `offset: audioFrom`). It works on composed tracks too.
 
 ## Under a voice
 
-In `demo`, keep music low and steady. `mix.py` brings voice and music to the same loudness and dips the music by a fixed `duck_db` (config.json) under each line, then prints the gap for every line with a verdict (aim 9 to 14 dB).
+In `demo`, prefer `calm` or `lofi`, or a user track that stays out of the voice's way. `mix.py` brings voice and music to the same loudness and dips the music by a fixed `duck_db` (in `config.json`) under each line, then prints the gap for every line with a verdict (aim 9 to 14 dB).

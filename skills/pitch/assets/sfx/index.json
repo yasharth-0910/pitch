@@ -1,0 +1,137 @@
+{
+ "click-soft": {
+  "use": "soft UI click: buttons, selections",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.11
+ },
+ "click-ui": {
+  "use": "crisp UI click: the cursor clicking",
+  "source": "Kenney, UI Audio (kenney.nl), CC0",
+  "seconds": 0.1
+ },
+ "tap": {
+  "use": "tiny tap: small items appearing in a list",
+  "source": "Kenney, UI Audio (kenney.nl), CC0",
+  "seconds": 0.06
+ },
+ "hover": {
+  "use": "short airy swipe: hover, a card sliding a little",
+  "source": "Kenney, UI Audio (kenney.nl), CC0",
+  "seconds": 0.23
+ },
+ "toggle": {
+  "use": "switch flip: settings, on/off, mode change",
+  "source": "Kenney, UI Audio (kenney.nl), CC0",
+  "seconds": 0.36
+ },
+ "switch-deep": {
+  "use": "low mechanical switch: a bigger state change",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.62
+ },
+ "pop-high": {
+  "use": "bright pop: a badge, a dot, a small reveal",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.14
+ },
+ "pop": {
+  "use": "round pop: cards and words appearing",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.2
+ },
+ "pop-low": {
+  "use": "low pop: heavier items landing",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.2
+ },
+ "ding": {
+  "use": "short notification: success, done",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.13
+ },
+ "glitch": {
+  "use": "digital glitch burst: glitch moves, errors",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.04
+ },
+ "error-buzz": {
+  "use": "error buzz: the problem scene, a failed command",
+  "source": "Kenney, Interface Sounds (kenney.nl), CC0",
+  "seconds": 0.47
+ },
+ "sparkle": {
+  "use": "glass tick: a highlight landing, a small win",
+  "source": "Kenney, Impact Sounds (kenney.nl), CC0",
+  "seconds": 0.22
+ },
+ "hit-heavy": {
+  "use": "deep punch: the drop, the big reveal",
+  "source": "Kenney, Impact Sounds (kenney.nl), CC0",
+  "seconds": 0.46
+ },
+ "hit-medium": {
+  "use": "medium punch: slams, scene hits",
+  "source": "Kenney, Impact Sounds (kenney.nl), CC0",
+  "seconds": 0.41
+ },
+ "thud-soft": {
+  "use": "soft low thud: calm reveals, things settling",
+  "source": "Kenney, Impact Sounds (kenney.nl), CC0",
+  "seconds": 0.58
+ },
+ "bell-hit": {
+  "use": "resonant bell hit: the end card, a milestone",
+  "source": "Kenney, Impact Sounds (kenney.nl), CC0",
+  "seconds": 1.49
+ },
+ "slam-plate": {
+  "use": "hard plate slam: stamps, wild moments",
+  "source": "Kenney, Impact Sounds (kenney.nl), CC0",
+  "seconds": 0.36
+ },
+ "swish-short": {
+  "use": "paper swish: cards, sheets, quick slides",
+  "source": "Kenney, Casino Audio (kenney.nl), CC0",
+  "seconds": 0.5
+ },
+ "key": {
+  "use": "keyboard key click: typing (vary the timing and gain, reuse freely)",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.13
+ },
+ "whoosh-short": {
+  "use": "fast whoosh (0.45 s): whip pans, quick cuts",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.46
+ },
+ "whoosh-long": {
+  "use": "long whoosh (1.0 s): big camera moves, cube and flip transitions",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 1.01
+ },
+ "riser-2s": {
+  "use": "2 s riser: into a drop or a reveal (end it on the hit)",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 2.01
+ },
+ "riser-4s": {
+  "use": "4 s riser: a long build into the peak",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 4.01
+ },
+ "reverse-swell": {
+  "use": "reverse swell (1.2 s): sucks into a cut",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 1.21
+ },
+ "sub-drop": {
+  "use": "sub boom (1.6 s): under the drop or the logo",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 1.61
+ },
+ "downlifter": {
+  "use": "downlifter (1.5 s): after the peak, into a calm scene",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 1.51
+ }
+}

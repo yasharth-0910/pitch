@@ -28,6 +28,7 @@ app.whenReady().then(async () => {
   const files = [];
   for (const t of times) {
     await js(`window.__seek(${Number(t)})`);
+    await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"); // let a busy page finish painting this frame
     const f = path.join(outDir, `s-${t}.png`);
     fs.writeFileSync(f, (await win.webContents.capturePage()).toPNG());
     files.push(f);

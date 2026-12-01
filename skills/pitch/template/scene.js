@@ -12,6 +12,9 @@ const CONFIG = {
   poster: 9.5,                                  // a settled, strongest frame; becomes frame 0 and the .jpg
 };
 const BEAT = 60 / CONFIG.bpm;
+// Sound effects: sfx("whoosh-short", b(8)) puts $SK/assets/sfx/whoosh-short.ogg at that time (see assets/sfx/index.json).
+const SFX = [];
+const sfx = (name, at, gain = 0.8) => SFX.push({ name, t: at, gain });
 const b = (n) => n * BEAT;                      // beat n of the video
 const $ = (s) => document.querySelector(s);
 
@@ -85,13 +88,13 @@ tl.to("#end", { opacity: 1, duration: 0.6 }, b(16))
 
 // Contract for render.cjs / stills.cjs. Waits for images (including CSS backgrounds) and fonts.
 window.__render = { width: CONFIG.width, height: CONFIG.height, fps: CONFIG.fps, out: CONFIG.out,
-  music: CONFIG.music, audioFrom: CONFIG.audioFrom, poster: CONFIG.poster };
+  music: CONFIG.music, audioFrom: CONFIG.audioFrom, poster: CONFIG.poster, sfx: SFX };
 window.__duration = tl.duration();
 const bgs = [...document.querySelectorAll("[style*='background-image']")].map((d) =>
   Object.assign(new Image(), { src: getComputedStyle(d).backgroundImage.slice(5, -2) }));
 window.__ready = Promise.all([...document.images, ...bgs].map((i) => i.decode().catch(() => {}))
-  .concat(document.fonts.ready)).then(() => true);
-window.__seek = (t) => { tl.seek(t, false); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+  .concat(document.fonts.ready, window.Clip ? Clip.ready() : true)).then(() => true);
+window.__seek = (t) => { tl.seek(t, false); if (window.Motion) Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
 const at = new URLSearchParams(location.search).get("t");
 if (at) window.__ready.then(() => window.__seek(Number(at)));
 else if (!navigator.userAgent.includes("Electron")) window.__ready.then(() => {

@@ -1,8 +1,12 @@
 // Renders a scene page to an mp4, frame by frame (smooth at any machine speed).
-// Usage: electron render.cjs <page.html | http://localhost...> [--from S --to S]
+// Usage: electron render.cjs <page.html | http://localhost...> [--from S --to S] [--still S --out file.jpg|png]
 //   --from/--to: a partial render to check timing (written as <out>-part.mp4).
+//   --still: one frame at time S as an image (thumbnails, social cards), plus <file>-small.png at YouTube's
+//   small thumbnail size (168 px wide) to check it still reads.
 // The page must define (template/scene.js does):
-//   window.__render = { width, height, fps?, out, music?, audioFrom?, poster? }   out and music are relative to the page
+//   window.__render = { width, height, fps?, out, music?, audioFrom?, poster?, sfx? }   out and music are relative to the page
+//   sfx: [{ name, t, gain }]: a sound from $SK/assets/sfx/<name>.ogg (or a path relative to the page) at time t,
+//   mixed over the music (template scene.js fills it with sfx(name, at, gain)).
 //   window.__duration (s), window.__ready (Promise), window.__seek(t) (Promise that resolves once the frame is painted)
 // Frames are piped straight into ffmpeg, never stored, so a 10 minute video needs no extra disk.
 // With `poster`, frame 0 shows the frame at that time (feeds use frame 0 as the thumbnail) and <out>.jpg is written.
@@ -45,7 +49,24 @@ app.whenReady().then(async () => {
   const out = path.resolve(base, partial ? cfg.out.replace(/\.mp4$/, "") + "-part.mp4" : cfg.out);
   fs.mkdirSync(path.dirname(out), { recursive: true });
 
-  const shot = async (t) => { await js(`window.__seek(${t})`); return (await win.webContents.capturePage()).toPNG(); };
+  // After the page's own seek, wait two more frames: a page doing real work each frame (canvas grain, particles,
+  // reactive moves) can otherwise hand back the previous frame, shifting the whole video by one.
+  const settle = () => js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+  const shot = async (t) => { await js(`window.__seek(${t})`); await settle(); return (await win.webContents.capturePage()).toPNG(); };
+  if (opt("--still") != null) {
+    const i = argv.indexOf("--out");
+    const file = path.resolve(i >= 0 ? argv[i + 1] : path.resolve(base, cfg.out.replace(/\.mp4$/, "-still.png")));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const png = await shot(opt("--still"));
+    for (const [dst, vf] of [[file, `scale=${cfg.width}:${cfg.height}:flags=lanczos`], [file.replace(/\.(jpg|jpeg|png)$/i, "") + "-small.png", "scale=168:-2:flags=lanczos"]]) {
+      const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-i", "-", "-vf", vf, ...(/\.jpe?g$/i.test(dst) ? ["-q:v", "2"] : []), dst]);
+      ff.stdin.end(png);
+      await ffmpegDone(ff);
+    }
+    console.log(`wrote ${file} (${cfg.width}x${cfg.height}) and its 168 px preview`);
+    app.quit();
+    return;
+  }
   let poster = null;
   if (cfg.poster != null && !partial) {
     // The poster comes from a second, fresh copy of the page, so the main render only ever seeks forward.
@@ -56,6 +77,7 @@ app.whenReady().then(async () => {
     await pw.webContents.executeJavaScript("window.__ready");
     await new Promise((r) => setTimeout(r, 600));
     await pw.webContents.executeJavaScript(`window.__seek(${cfg.poster})`);
+    await pw.webContents.executeJavaScript("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     poster = (await pw.webContents.capturePage()).toPNG();
     pw.destroy();
     const jpg = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-i", "-", "-vf", `scale=${cfg.width}:${cfg.height}`, "-q:v", "3", out.replace(/\.mp4$/, ".jpg")]);
@@ -63,10 +85,30 @@ app.whenReady().then(async () => {
     await ffmpegDone(jpg);
   }
 
+  // Audio: the music (from audioFrom) plus each sound effect at its time, mixed, faded out at the end.
+  const len = n / cfg.fps;
   const music = cfg.music ? path.resolve(base, cfg.music) : null;
-  const audio = music && fs.existsSync(music)
-    ? ["-ss", String((cfg.audioFrom || 0) + from), "-i", music, "-map", "0:v", "-map", "1:a",
-       "-af", `afade=t=out:st=${Math.max(0, n / cfg.fps - 1.5).toFixed(3)}:d=1.5`, "-c:a", "aac", "-b:a", "192k", "-shortest"]
+  const ins = [], chains = [];
+  if (music && fs.existsSync(music)) {
+    ins.push("-ss", String((cfg.audioFrom || 0) + from), "-i", music);
+    chains.push("[1:a]aresample=48000,aformat=channel_layouts=stereo[m0]");
+  }
+  const sfxDir = path.join(__dirname, "..", "assets", "sfx");
+  for (const s of cfg.sfx || []) {
+    const at = s.t - from;
+    if (at < 0 || at >= len) continue;
+    const file = fs.existsSync(path.join(sfxDir, `${s.name}.ogg`)) ? path.join(sfxDir, `${s.name}.ogg`) : path.resolve(base, s.name);
+    if (!fs.existsSync(file)) { console.log(`sound effect not found: ${s.name}`); continue; }
+    const k = ins.filter((x) => x === "-i").length + 1;
+    ins.push("-i", file);
+    const ms = Math.round(at * 1000);
+    chains.push(`[${k}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${s.gain ?? 0.8},adelay=${ms}|${ms}[m${chains.length}]`);
+  }
+  const audio = chains.length
+    ? [...ins, "-filter_complex", chains.join(";") + ";" + chains.map((_, i) => `[m${i}]`).join("") +
+        `amix=inputs=${chains.length}:normalize=0:duration=longest,apad,atrim=0:${len.toFixed(3)},` +
+        `afade=t=out:st=${Math.max(0, len - 1.5).toFixed(3)}:d=1.5,alimiter=limit=0.89:level=0[aout]`,
+       "-map", "0:v", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     : [];
   const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio,
     "-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", "-preset", "slow", "-crf", "20",

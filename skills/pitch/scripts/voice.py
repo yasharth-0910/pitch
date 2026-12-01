@@ -24,7 +24,9 @@ Commands:
 
 script.json: {"voice": "Fola", "end": 21.96, "lines": [{"t": 0.3, "text": "..."}, ...]}
   "voice" is a voice name for the chosen provider (empty = the provider's default).
-Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json.
+Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json. When the provider returns timing
+(VoiceStudio, ElevenLabs), meta.json also holds each word's start and end inside its clip, for synced captions
+(captions.py; providers without timing get estimated word times there).
 Keys (GEMINI_API_KEY, ELEVENLABS_API_KEY, VOICESTUDIO_API_KEY) come from the environment or the skill's .env.
 They are never printed or written anywhere; the ledger keeps a hash.
 """
@@ -167,8 +169,12 @@ def split_by_pauses(take: Path, texts: list[str], out: Path, first: int = 0) -> 
     return [w for i, t in enumerate(texts) if (w := _cut_check(take, bounds[2 * i], bounds[2 * i + 1], t, out / f"{first + i:02d}.wav"))]
 
 
+WORDS: dict[int, list] = {}  # line index -> [[word, start, end], ...] in seconds from the clip's start
+
+
 def split_by_alignment(take: Path, texts: list[str], joined: str, al: dict, out: Path, first: int = 0) -> list[str]:
-    """Cut using per-character times (ElevenLabs-style alignment). Falls back to pauses if they don't line up."""
+    """Cut using per-character times (ElevenLabs-style alignment), and keep each word's time in WORDS.
+    Falls back to pauses (no word times) if the alignment doesn't match the text."""
     chars, st, en = al.get("characters", []), al.get("character_start_times_seconds", []), al.get("character_end_times_seconds", [])
     if "".join(chars) != joined or len(st) != len(chars):
         return split_by_pauses(take, texts, out, first)
@@ -179,6 +185,9 @@ def split_by_alignment(take: Path, texts: list[str], joined: str, al: dict, out:
         pos = e + 1
         if w := _cut_check(take, st[s], en[e], t, out / f"{first + i:02d}.wav"):
             warns.append(w)
+        zero = max(0.0, st[s] - 0.03)  # cut() starts each clip 30 ms before the line
+        WORDS[first + i] = [[m.group(0), round(st[s + m.start()] - zero, 3), round(en[s + m.end() - 1] - zero, 3)]
+                            for m in re.finditer(r"\S+", t)]
     return warns
 
 
@@ -566,11 +575,15 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False)
     if p.name == "voicestudio":
         print("  note: VoiceStudio's default OmniVoice model is non-commercial (CC-BY-NC); use a commercial engine for commercial videos")
     model = meta.get("model")
+    words = {int(k): v for k, v in meta.get("words", {}).items()}
+    for i in todo:  # these lines are voiced again: old word times no longer apply
+        words.pop(i, None)
     for g in groups:
         warns, model = p.voice_take([texts[i] for i in g], voice, out, g[0])
         for w in warns:
             print("  WARNING " + w)
-    meta.update(voice=voice, provider=p.name, model=model, lines=texts)
+    words.update(WORDS)
+    meta.update(voice=voice, provider=p.name, model=model, lines=texts, words={str(k): v for k, v in sorted(words.items())})
     meta_p.write_text(json.dumps(meta, indent=1))
     report(sc, out)
 

@@ -175,6 +175,31 @@ class VoiceTests(Base):
         self.assertNotIn("test-key-not-real", (self.state / "usage.json").read_text())
         self.assertEqual(json.loads((s.with_name("short-vo") / "meta.json").read_text())["model"], "gemini-3.8-flash-lite-tts")
 
+    def test_split_prefers_pauses_that_fit_the_script(self):
+        # A fast voice (Gemini) pauses longer at a comma inside a line than between lines. The old rule (the n-1
+        # longest pauses) cut at the commas; the cut must follow the script's syllables instead.
+        texts = ["Click any value, and the page opens.", "It says Not found, then you search.", "Free and open source."]
+        sys.path.insert(0, str(SCRIPTS))
+        from captions import syllables
+        per = 0.19  # seconds per syllable
+        pcm, want = silence(0.3), []
+        for i, text in enumerate(texts):
+            parts = text.split(", ")
+            for k, part in enumerate(parts):
+                pcm += tone(per * sum(syllables(w) for w in part.split()))
+                if k < len(parts) - 1:
+                    pcm += silence(0.55)  # comma pause, the longest in the take
+            want.append(per * sum(syllables(w) for w in text.split()) + 0.55 * (len(parts) - 1))
+            pcm += silence(0.3)  # between lines (and the tail): shorter than the commas
+        take = self.tmp / "take.wav"
+        take.write_bytes(to_wav(pcm.tobytes()))
+        s = self.script()
+        s.write_text(json.dumps({"voice": "", "end": 20, "lines": [{"t": 5 * i, "text": t} for i, t in enumerate(texts)]}))
+        r = self.run_voice("split", str(s), str(take))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for i, w in enumerate(want):
+            self.assertAlmostEqual(wav_len(s.with_name("short-vo") / f"{i:02d}.wav"), w, delta=0.12, msg=f"line {i}")
+
     def test_gemini_refuses_without_budget(self):
         s = self.script()
         self.run_voice("note", "gemini-3.8-flash-tts", "10")

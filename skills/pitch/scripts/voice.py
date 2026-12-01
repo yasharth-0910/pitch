@@ -38,6 +38,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -51,6 +52,9 @@ import urllib.request
 import wave
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from captions import syllables  # same folder, standard library only
 
 SKILL = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((SKILL / "config.json").read_text())
@@ -155,16 +159,57 @@ def trim_edges(src: Path, dst: Path) -> None:
     cut(src, a, b, dst)
 
 
+def pauses(path: Path) -> list[tuple[float, float]]:
+    """Short pauses too (a fast voice like Gemini barely stops between lines), with fragments under 0.1 s apart merged."""
+    out: list[tuple[float, float]] = []
+    for a, b in silences(path, "-32dB", 0.07):
+        if out and a - out[-1][1] < 0.1:
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
+def pick_cuts(gaps: list[tuple[float, float]], lead: float, tail: float, syl: list[int], bonus: float = 0.2) -> list[tuple[float, float]]:
+    """Choose len(syl)-1 of the gaps, in order, so every line is spoken at close to the take's average rate
+    (seconds per syllable), with a small bonus for longer pauses. Picking the longest pauses alone fails when the
+    voice pauses as long at a comma inside a line as between lines; a running estimate drifts on numbers.
+    Dynamic programming over (line, gap): about lines x gaps^2 steps, instant for a script."""
+    n, r0 = len(syl), (tail - lead) / sum(syl)
+
+    def cost(a: float, b: float, i: int) -> float:
+        return math.log(max(b - a, 0.05) / (syl[i] * r0)) ** 2
+
+    def gain(g: tuple[float, float]) -> float:
+        return bonus * min(g[1] - g[0], 0.8)
+
+    best = [{j: (cost(lead, g[0], 0) - gain(g), -1) for j, g in enumerate(gaps)}]  # line k ends at gap j: (cost, previous gap)
+    for k in range(1, n - 1):
+        row = {}
+        for j, g in enumerate(gaps):
+            opts = [(c + cost(gaps[p][1], g[0], k) - gain(g), p) for p, (c, _) in best[-1].items() if gaps[p][1] < g[0]]
+            if opts:
+                row[j] = min(opts)
+        best.append(row)
+    j = min(best[-1], key=lambda j: best[-1][j][0] + cost(gaps[j][1], tail, n - 1))
+    picks = []
+    for k in range(n - 2, -1, -1):
+        picks.append(gaps[j])
+        j = best[k][j][1]
+    return picks[::-1]
+
+
 def split_by_pauses(take: Path, texts: list[str], out: Path, first: int = 0) -> list[str]:
-    """Cut a take of len(texts) lines at its len-1 longest pauses into out/NN.wav (NN from `first`)."""
+    """Cut a take of len(texts) lines at the pauses that fit the script into out/NN.wav (NN from `first`)."""
     total, n = wav_len(take), len(texts)
-    sil = silences(take)
+    sil = pauses(take)
     lead = sil[0][1] if sil and sil[0][0] < 0.05 else 0.0
     tail = sil[-1][0] if sil and sil[-1][1] > total - 0.05 else total
     inner = [g for g in sil if g[0] > lead + 0.05 and g[1] < tail - 0.05]
     if len(inner) < n - 1:
         return [f"found {len(inner)} pauses, need {n - 1}: voice these lines one by one (redo)"]
-    gaps = sorted(sorted(inner, key=lambda g: g[1] - g[0], reverse=True)[: n - 1])
+    syl = [max(1, sum(syllables(w) for w in t.split())) for t in texts]
+    gaps = pick_cuts(inner, lead, tail, syl) if n > 1 else []
     bounds = [lead] + [x for g in gaps for x in g] + [tail]
     return [w for i, t in enumerate(texts) if (w := _cut_check(take, bounds[2 * i], bounds[2 * i + 1], t, out / f"{first + i:02d}.wav"))]
 

@@ -33,7 +33,7 @@ Build it if it's a generator (Hugo, Astro, Jekyll...), serve the output folder o
 
 ### CLI tool or TUI
 
-1. **Pick 2 to 4 real commands** that show the value (from README, `--help`, examples, tests).
+1. **Pick 2 to 4 real commands** that show the value (from README, `--help`, examples, tests). Never `ls`, `tree`, `find` or other file listings (see "Proof shots" in `steps/capture.md`).
 2. **Make a sandbox:** a temp folder with sample input. Use the repo's own fixtures or tiny files you write, never the user's real data.
 3. **Write `$OUT/work/session.json`** (`cwd`, `cols`, `rows`, `steps`) and run `python3 $SK/scripts/term.py $OUT/work/session.json`.
    - Risky commands are refused. Output that looks like a secret or personal data drops the step.

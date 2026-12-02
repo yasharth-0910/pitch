@@ -1,5 +1,16 @@
 # Step 7: Render
 
+## Gate: pass this on the latest `stills.cjs` sheet first
+
+1. **Legibility:** headlines and captures are clearly readable at phone size; no small text floating in a mostly blank frame.
+2. **Alignment:** each headline and its subtitle share one horizontal axis; no subtext shifted right or left.
+3. **Proof quality:** the proof shot shows real product output or behavior, not a directory listing (`ls`, `tree`).
+4. **Ending:** the last two scenes look different; no title or brand card followed by another.
+
+If any check fails, fix the HTML/CSS or re-capture, re-run `stills.cjs`, and check again. Run `render.cjs` only when all four pass.
+
+## Run it
+
 ```bash
 $E $SK/scripts/render.cjs $OUT/work/<type>/scene.html
 ```

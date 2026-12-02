@@ -43,6 +43,7 @@ The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
 - **Ask first** before installing anything, and before spending money or more of a free quota than planned.
 - **Write only into `demo-output/`.** Run every `uv` command with `--no-project`. At the end `git status` may show only `demo-output/` as new.
 - **No commits.** Suggest adding `demo-output/` to `.gitignore`; don't add it.
+- **Look before you render.** Never run `render.cjs` until the stills gate in `steps/render.md` passes on a fresh `stills.cjs` sheet.
 - **Plain copy:** no hype words ("revolutionary", "seamless", "unleash"), no emoji unless the project uses them.
 
 ## Before step 1: check the tools

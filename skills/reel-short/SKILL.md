@@ -11,4 +11,6 @@ This is a preset of the `pitch` skill. Find it in the sibling folder `../pitch/`
 - motion: `bold`
 - effort: `standard`
 
+The `short` layout floor in `../pitch/steps/design.md`, the proof-shot rules in `../pitch/steps/capture.md` and the stills gate in `../pitch/steps/render.md` are hard rules, not style advice.
+
 Anything the user says on top wins (for example "wild", "quick", "with my track music/x.mp3", "no voice"). The dials are explained in `../pitch/recipes/presets.md`.

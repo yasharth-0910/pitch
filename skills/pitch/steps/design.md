@@ -10,6 +10,15 @@ The template has no look. Design this project's video from its own brand, its su
 - **Sound:** a genre or track, and which moments get a hit.
 - **End card:** built as the conclusion, not a logo slide.
 
+## `short` layout floor (1080x1920, hard rules)
+
+The safe width is about 920 px (80 px side margins). A phone shows the frame at about a third of its size, so:
+- **Headlines command the frame:** 110 px or more, filling 70 to 85% of the safe width. A one- or two-word headline goes bigger.
+- **Supporting lines** (subtitles, captions under a headline): 60 px or more. Nothing readable under 48 px.
+- **No dead frames:** each scene's content block fills at least a third of the safe zone's height. A small text block floating in a mostly blank canvas is a bug.
+- **One axis:** a headline and its subtitle sit in the same container with one `text-align` and one `align-items`. No per-line `left`, `margin-left`, absolute offsets or settled `x`/`translateX`. Move lines sideways only while entering or exiting; settled, they share the axis.
+- **No repeat endings:** the product name is a headline at most twice (the name-and-promise scene and the end card). The scene before the end card is proof or payoff, never a title or brand card, and no two consecutive scenes share the same layout and text.
+
 ## Originality check
 
 1. Read `$SK/state/history.md` if it exists (it starts empty and grows with each delivery). The new design must differ from every entry in palette, framing, signature device, hook type and transitions.

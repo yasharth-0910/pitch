@@ -32,6 +32,12 @@ python3 $SK/scripts/term.py $OUT/work/session.json
 
 Run commands in a sandbox copy or a samples folder, never against the user's real data.
 
+## Proof shots
+
+- **Proof is the product doing its job:** a real query and its answer, a real command and its output, an eval or test result, a live UI state.
+- **Never use `ls`, `ls -la`, `tree`, `find`, `pwd`, `cat` of a config or any directory listing as proof.** A file list proves nothing. If no real run is possible, go down the ladder instead.
+- **Legible on a phone:** in a `short`, a terminal or screenshot spans at least 90% of the safe width and its text renders at 36 px or more. Record terminals for a `short` at 40 to 50 `cols` and 12 to 18 `rows`; crop screenshots to the region that matters. Never a small box in a big empty frame.
+
 ## Before moving on
 
 - Look at every capture yourself.

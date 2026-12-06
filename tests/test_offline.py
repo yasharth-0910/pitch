@@ -568,8 +568,9 @@ class RefTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, delta=0.1)
         self.assertEqual(style["shots"]["count"], 3)
         self.assertEqual(style["frame"]["aspect"], "16:9")
-        hexes = [c["hex"] for c in style["palette"]]
-        self.assertTrue(any(h.startswith("#d") for h in hexes), hexes)  # the red shot
+        rgbs = [tuple(int(c["hex"][i:i + 2], 16) for i in (1, 3, 5)) for c in style["palette"]]
+        # the red shot (#d02020): ffmpeg's YUV->RGB can shift channels by a few units, so check ranges, not exact hex
+        self.assertTrue(any(r >= 190 and g <= 80 and b <= 80 for r, g, b in rgbs), rgbs)
         self.assertTrue((out / "ref-sheet.png").stat().st_size > 1000)
         if shutil.which("uv"):
             self.assertAlmostEqual(style["audio"]["bpm"], 120, delta=3)

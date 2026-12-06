@@ -59,6 +59,9 @@ def cues(script: Path) -> list[tuple[float, float, str]]:
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     script = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else script.parent.parent / (script.stem + ".srt")
     body = "\n".join(f"{n}\n{stamp(a)} --> {stamp(b)}\n{text}\n" for n, (a, b, text) in enumerate(cues(script), 1))

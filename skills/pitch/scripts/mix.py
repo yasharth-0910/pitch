@@ -75,6 +75,9 @@ def loudness(path: Path) -> str:
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     target = sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv else "youtube"
     if target in args:

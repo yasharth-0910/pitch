@@ -11,7 +11,7 @@ python3 $SK/scripts/voice.py status           # the same in words, with costs an
 
 On `auto` it uses VoiceStudio if it's running, then Gemini if a key is set, then the system voice. ElevenLabs (paid) is never picked by `auto`. Use it only when the user said so in chat, and run with `--yes` only after they OK the character count.
 
-**Pick a voice for this video, not a habit.** Every video gets its own voice and delivery, matched to the design's mood and motion level. Check `$SK/state/history.md` and don't reuse the last video's voice + style pair.
+**Pick a voice for this video, not a habit.** Every video gets its own voice and delivery, matched to the design's mood and motion level. Check the history file (`$(python3 $SK/scripts/setup.py --history)`) and don't reuse the last video's voice + style pair.
 
 ```bash
 python3 $SK/scripts/voice.py --list-voices --provider gemini       # 30 voices with a style tag and what each suits
@@ -23,13 +23,9 @@ python3 $SK/scripts/voice.py --list-voices --provider elevenlabs   # curated arc
 - **VoiceStudio and the system voice:** `--list-voices --provider voicestudio|os`, then `--voice <id>`.
 - Rough match: `calm` demos get an even or warm voice with a slow style; `bold` gets firm or bright; `wild`/`insane` get excitable or forward with a fast, punchy style.
 
-If only the system voice is available, **ask the user once**, passing on that list in plain words:
-- the system voice now (free, local, basic);
-- the VoiceStudio app (free, local, much better; its default model is non-commercial);
-- a `GEMINI_API_KEY` (free tier, about 10 voice-overs a day);
-- an `ELEVENLABS_API_KEY` (paid per character; the count is shown first).
+If only the system voice is available, follow the Voice row rules in `steps/plan.md` (ask once with all six options, never paste or request a key in chat).
 
-Keys go in their shell environment or `$SK/.env`. **Never ask for a key in chat**, and never write one yourself. `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.
+Keys live in the user-global file `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\\pitch\\.env` on Windows), or the shell environment. `voice.py --init-env` creates the file. **Never ask for a key in chat**, never write one yourself and never use the project's `.env`. `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.
 
 **To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `demo-output/voice-tries/`. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
 

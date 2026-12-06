@@ -15,7 +15,7 @@ Render thumbnails and the social card with `render.cjs <page> --still <t> --out 
 
 ## Then
 
-- **Append to `$SK/state/history.md`** (create it if missing): date, project, video types, archetype, hook type and line, palette hexes, fonts, framing, signature device, move families, music (source, or genre + seed + variant, tempo), and voice (provider, name, style).
+- **Append to the history file** (the path `python3 $SK/scripts/setup.py --history` prints; it copies the old `$SK/state/history.md` over once): date, project, video types, archetype, hook type and line, palette hexes, fonts, framing, signature device, move families, music (source, or genre + seed + variant, tempo), and voice (provider, name, style).
 - **Check `git status`** in the project: only `demo-output/` is new.
 - **Report to the user:**
   - where each file is;

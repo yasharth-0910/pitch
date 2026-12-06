@@ -117,6 +117,9 @@ def run_plain(cmd: str, cwd: Path, env: dict, timeout: float) -> tuple[list[list
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     spec_path = Path(sys.argv[1]).resolve()
     spec = json.loads(spec_path.read_text())
     base = spec_path.parent

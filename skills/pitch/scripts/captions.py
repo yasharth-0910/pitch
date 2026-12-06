@@ -123,6 +123,9 @@ def build(script: Path, mode: str = "auto", bpm: float | None = None, per: str =
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     a = sys.argv[1:]
     opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d  # noqa: E731
     script = Path(a[0])

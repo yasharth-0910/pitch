@@ -28,4 +28,4 @@ Pick a stretch that reads with no sound and no captions. Check the file size and
 
 - Never start over from step 1 for an edit. If a change really needs earlier stages (a new feature to show), say which stages and why first.
 - The gates still apply to whatever is re-rendered: stills, the anti-slop audit and the render gate.
-- Append the revision to `$SK/state/history.md` (what changed, new seed or voice).
+- Append the revision to the history file (`python3 $SK/scripts/setup.py --history`) (what changed, new seed or voice).

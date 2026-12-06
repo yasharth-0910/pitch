@@ -250,6 +250,9 @@ def fetch_site(url: str, host: str, tmp: Path, remote: bool) -> list[Path]:
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     a = sys.argv[1:]
     if not a or a[0].startswith("-"):
         sys.exit(__doc__)

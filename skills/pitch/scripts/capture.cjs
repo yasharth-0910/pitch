@@ -18,6 +18,7 @@
 // - Everything written (shots, captures.json) must stay inside the shots.json folder, symlinks and .. included.
 // - Before each capture the page text and form values are scanned with scan.json (keys, tokens, emails, phones).
 //   A match skips that shot and names the pattern (never the value). "allow": ["email"] lets a checked demo value through.
+require("./help.cjs")(__filename);
 const { app, BrowserWindow, session } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");

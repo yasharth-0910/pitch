@@ -14,7 +14,10 @@ Providers (pick with --provider, or setup.py --voice NAME; "auto" tries them in 
 
 Commands:
   status                        providers available, Gemini budget left today; sends nothing
-  --probe                       one JSON line: which providers work right now (booleans and names, never a key)
+  --probe                       one JSON line: every voice option (voicestudio, gemini, elevenlabs, os_tts, user_audio, none)
+                                with ready / needs-setup, plus the env_file path (booleans and names, never a key)
+  --init-env                    create the user-global keys file (below) with commented placeholders if it is missing,
+                                never overwrite it, and print only its path
   voices | --list-voices [--provider P]
                                 the voices a provider offers: Gemini's 30 and ElevenLabs' curated archetypes
                                 with style tags and roles (offline); VoiceStudio, OS and the ElevenLabs account
@@ -40,8 +43,10 @@ script.json: {"voice": "Kore", "style": "calm, warm, unhurried", "end": 21.96, "
 Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json. When the provider returns timing
 (VoiceStudio, ElevenLabs), meta.json also holds each word's start and end inside its clip, for synced captions
 (captions.py; providers without timing get estimated word times there).
-Keys (GEMINI_API_KEY, ELEVENLABS_API_KEY, VOICESTUDIO_API_KEY) come from the environment or the skill's .env.
-They are never printed or written anywhere; the ledger keeps a hash.
+Keys (GEMINI_API_KEY, ELEVENLABS_API_KEY, VOICESTUDIO_API_KEY) come from, in order: the process environment, the
+user-global file $XDG_CONFIG_HOME/pitch/.env (else ~/.config/pitch/.env, or %APPDATA%\\pitch\\.env on Windows), then the
+skill's own .env. Plain KEY=VALUE lines, parsed here and never run as shell; symlinked files are refused.
+Keys are never printed or written anywhere; the ledger keeps a hash. Never put them in a project's .env.
 """
 
 from __future__ import annotations
@@ -184,16 +189,74 @@ def settings() -> dict:
     return json.loads(p.read_text()) if p.exists() else {}
 
 
+ENV_KEYS = ("GEMINI_API_KEY", "ELEVENLABS_API_KEY", "VOICESTUDIO_API_KEY")
+
+
+def env_file() -> Path:
+    """The user-global keys file: $XDG_CONFIG_HOME/pitch/.env, else ~/.config/pitch/.env (%APPDATA%\\pitch\\.env on Windows)."""
+    if os.environ.get("XDG_CONFIG_HOME"):
+        base = Path(os.environ["XDG_CONFIG_HOME"])
+    elif platform.system() == "Windows":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path.home() / ".config"
+    return base / "pitch" / ".env"
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """The known keys from a KEY=VALUE file. Pure parsing: comments and blanks skipped, matching quotes stripped,
+    nothing executed. A symlink (the file or its folder) or a missing file gives {}."""
+    if path.is_symlink() or path.parent.is_symlink():
+        return {}
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    found = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, _, v = line.removeprefix("export ").partition("=")
+        k, v = k.strip().upper(), v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
+        if k in ENV_KEYS and v:
+            found[k] = v
+    return found
+
+
+def env_file_status() -> str:
+    p = env_file()
+    if p.is_symlink() or p.parent.is_symlink():
+        return "refused (symlink)"
+    return "present" if p.is_file() else "missing"
+
+
+def init_env() -> Path:
+    """Create the keys file (folder 0o700, file 0o600) with commented placeholders. Never overwrites, never follows a symlink."""
+    p = env_file()
+    if p.is_symlink() or p.parent.is_symlink():
+        sys.exit(f"refused: {p} or its folder is a symlink")
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix":
+        p.parent.chmod(0o700)
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return p
+    with os.fdopen(fd, "w") as f:
+        f.write("# pitch voice keys, read only by pitch's voice.py. Uncomment one and paste your key after the =.\n"
+                "# Never put these keys in a project or share this file.\n"
+                "# GEMINI_API_KEY=\n# ELEVENLABS_API_KEY=\n")
+    return p
+
+
 def env_key(name: str) -> str | None:
-    if os.environ.get(name):
-        return os.environ[name]
-    env = SKILL / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            k, _, v = line.strip().removeprefix("export ").partition("=")
-            if k.strip().upper() == name and v.strip():
-                return v.strip().strip("\"'")
-    return None
+    """Process environment first, then the user-global file, then the skill's own .env (older installs)."""
+    return os.environ.get(name) or read_env(env_file()).get(name) or read_env(SKILL / ".env").get(name)
 
 
 def http(method: str, url: str, headers: dict, body: dict | None = None, timeout: int = 180):
@@ -430,7 +493,7 @@ class ElevenLabs(VoiceStudio):
         self._default = ""
 
     def available(self) -> str | None:
-        return None if self.headers else "no ELEVENLABS_API_KEY (environment or the skill's .env)"
+        return None if self.headers else "no ELEVENLABS_API_KEY (environment or the pitch env file; voice.py --init-env)"
 
     def body(self, text: str) -> dict:
         return {"text": text, "model_id": self.model}
@@ -463,7 +526,7 @@ class Gemini:
 
     def available(self) -> str | None:
         if not self.key:
-            return "no GEMINI_API_KEY (environment or the skill's .env)"
+            return "no GEMINI_API_KEY (environment or the pitch env file; voice.py --init-env)"
         return None if self.left() > 0 else f"no budget left today (resets in {until_reset()})"
 
     # ledger, per key hash, per Pacific day
@@ -671,20 +734,28 @@ def pick(name: str | None) -> object:
 
 
 def probe() -> dict:
-    """What works right now, as booleans and names. Never a key, never a request off this machine."""
+    """Every voice option and whether it is ready, as booleans and words. Never a key, never a request off this machine."""
     vs, gm, el, osv = VoiceStudio(), Gemini(), ElevenLabs(), OSVoice()
     ready = {"voicestudio": vs.available() is None, "gemini": gm.available() is None, "os": osv.available() is None}
-    setting = settings().get("voice_provider", "auto")
+    ef = str(env_file())
     return {
-        "setting": setting,
+        "setting": settings().get("voice_provider", "auto"),
         "auto": next((n for n in CONFIG["voice"]["auto_order"] if ready.get(n)), "none"),
-        "voicestudio": {"ready": ready["voicestudio"], "url": vs.base if is_local_url(vs.base) else "not local"},
-        "gemini": {"key": bool(gm.key), "ready": ready["gemini"], "requests_left_today": gm.left() if gm.key else 0,
-                   "models": [m for m, _, _ in GEMINI_MODELS]},
-        "elevenlabs": {"key": bool(el.headers), "paid": True, "auto": False, "needs": "the user's OK in chat, then --yes"},
-        "os": {"ready": ready["os"], "binary": osv.binary()},
+        "env_file": ef,
+        "env_file_status": env_file_status(),
+        "voicestudio": {"ready": ready["voicestudio"], "status": "ready" if ready["voicestudio"] else "needs setup",
+                        "url": vs.base if is_local_url(vs.base) else "not local", "setup": "start the VoiceStudio app (free, local)"},
+        "gemini": {"key": bool(gm.key), "ready": ready["gemini"], "status": "ready" if ready["gemini"] else "needs setup",
+                   "requests_left_today": gm.left() if gm.key else 0, "models": [m for m, _, _ in GEMINI_MODELS],
+                   "setup": f"GEMINI_API_KEY in {ef} (voice.py --init-env creates it)"},
+        "elevenlabs": {"key": bool(el.headers), "ready": bool(el.headers), "status": "ready (paid, asks first)" if el.headers else "needs setup",
+                       "paid": True, "auto": False, "needs": "the user's OK in chat, then --yes",
+                       "setup": f"ELEVENLABS_API_KEY in {ef} (voice.py --init-env creates it)"},
+        "os_tts": {"ready": ready["os"], "status": "ready" if ready["os"] else "needs setup", "binary": osv.binary(),
+                   "setup": "macOS say, Windows SAPI or espeak-ng"},
+        "user_audio": {"ready": True, "status": "needs a file from the user", "setup": "a local .m4a, .wav or .mp3 recording"},
+        "none": {"ready": True, "status": "ready", "setup": "music only, captions carry the message"},
     }
-
 
 
 def load_script(p: Path) -> tuple[dict, Path]:
@@ -816,6 +887,9 @@ def list_voices(p) -> None:
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     args = sys.argv[1:]
     provider = take_opt(args, "--provider")
     voice = take_opt(args, "--voice")
@@ -823,6 +897,9 @@ def main() -> None:
     model = take_opt(args, "--model")
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
+    if "--init-env" in args:
+        print(init_env())
+        return
     if "--probe" in args or args[:1] == ["probe"]:
         print(json.dumps(probe()))
         return
@@ -854,11 +931,11 @@ def main() -> None:
                             "install and open the VoiceStudio app (github.com/debpalash/VoiceStudio); "
                             "its default model is for non-commercial use only"),
             "gemini": ("free tier (about 10 voice-overs a day), sends only the narration text to Google",
-                       "get a key at aistudio.google.com/apikey, then put GEMINI_API_KEY=... in the skill's .env "
-                       "(copy .env.example) or your shell environment"),
+                       "get a key at aistudio.google.com/apikey, run voice.py --init-env, then put GEMINI_API_KEY=... "
+                       "in the file it prints (or your shell environment)"),
             "os": ("free, built into your computer, sounds basic", "nothing to do"),
             "elevenlabs": ("paid per character, sends only the narration text to ElevenLabs; asks before spending",
-                           "put ELEVENLABS_API_KEY=... in the skill's .env or your shell environment"),
+                           "run voice.py --init-env, then put ELEVENLABS_API_KEY=... in the file it prints (or your shell environment)"),
         }
         setting = settings().get("voice_provider", "auto")
         ready, off = [], []

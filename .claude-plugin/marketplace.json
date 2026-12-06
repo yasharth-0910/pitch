@@ -2,5 +2,5 @@
   "name": "pitch",
   "description": "Turn your project into honest, original videos made from the real product: a vertical Short, a teaser and a voiced demo, with a look designed for each project. Local first, no telemetry.",
   "owner": { "name": "Yasharth Singh", "url": "https://github.com/yasharth-0910" },
-  "plugins": [ { "name": "pitch", "source": "./", "version": "0.3.0", "description": "Turn your project into honest, original videos made from the real product: a vertical Short, a teaser and a voiced demo, with a look designed for each project. Local first, no telemetry." } ]
+  "plugins": [ { "name": "pitch", "source": "./", "version": "0.3.1", "description": "Turn your project into honest, original videos made from the real product: a vertical Short, a teaser and a voiced demo, with a look designed for each project. Local first, no telemetry." } ]
 }

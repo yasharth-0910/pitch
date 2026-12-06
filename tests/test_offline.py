@@ -142,7 +142,7 @@ class Base(unittest.TestCase):
         return p
 
     def run_voice(self, *args, **env) -> subprocess.CompletedProcess:
-        e = {**os.environ, "PITCH_STATE": str(self.state), "VOICESTUDIO_URL": f"http://127.0.0.1:{self.port}/elevenlabs",
+        e = {**os.environ, "XDG_CONFIG_HOME": str(self.tmp / "cfg"), "PITCH_STATE": str(self.state), "VOICESTUDIO_URL": f"http://127.0.0.1:{self.port}/elevenlabs",
              "PITCH_TEST_GEMINI_API": f"http://127.0.0.1:{self.port}", "GEMINI_API_KEY": "test-key-not-real",
              "PITCH_TEST_ELEVENLABS_URL": f"http://127.0.0.1:{self.port}", "ELEVENLABS_API_KEY": "test-el-key-not-real", **env}
         return subprocess.run([sys.executable, str(SCRIPTS / "voice.py"), *args], capture_output=True, text=True, env=e)
@@ -934,6 +934,41 @@ window.__seek = (t) => { show(t); return new Promise((r) => requestAnimationFram
         self.assertIn("LOW CONTRAST, NEAR EMPTY", lines["audit s-2.5.png"])
         self.assertIn("anti-slop audit: 4 flag(s)", r.stdout)
 
+    def audit_page(self, show_js: str, *times: str) -> list[str]:
+        (self.tmp / "p.html").write_text("""<!doctype html><html><body style="margin:0"><div id="s" style="position:absolute;inset:0"></div>
+<script src="gsap.min.js"></script><script>
+const s = document.getElementById("s");
+const show = (t) => { %s };
+window.__render = { width: 640, height: 360, fps: 10, out: "o.mp4" }; window.__duration = 4; window.__ready = Promise.resolve(true);
+window.__seek = (t) => { show(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>""" % show_js)
+        r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "p.html"), str(self.tmp / "st"), *times, "--audit"],
+                           capture_output=True, text=True, timeout=120)
+        return [ln for ln in r.stdout.splitlines() if ln.startswith("audit ")]
+
+    def test_audit_light_theme_with_little_dark_ink_passes(self):
+        self.need_runtime()
+        lines = self.audit_page("""s.style.background = "#f4efe6"; s.style.color = "#1e1e1e"; s.style.font = "700 22px Georgia, serif";
+          s.style.padding = "40px"; s.textContent = "Ship it";""", "1")
+        got = {ln.split(":")[0]: ln for ln in lines}
+        self.assertNotIn("LOW CONTRAST", got["audit s-1.png"], lines)
+        self.assertIn("ok", got["audit frame 0"])
+
+    def test_audit_washed_out_frame_fails(self):
+        self.need_runtime()
+        lines = self.audit_page("""s.style.background = "#8a8a8a"; s.style.color = "#8f8f8f"; s.style.font = "700 90px Georgia, serif";
+          s.textContent = "Ship it";""", "1")
+        self.assertIn("LOW CONTRAST", {ln.split(":")[0]: ln for ln in lines}["audit s-1.png"], lines)
+
+    def test_audit_blank_frame_zero_fails_and_visible_one_passes(self):
+        self.need_runtime()
+        fade = """s.style.background = "#f4efe6"; s.style.color = "#1e1e1e"; s.style.font = "700 90px Georgia, serif";
+          s.textContent = "Ship it"; s.style.opacity = t < 0.2 ? 0 : 1;"""
+        self.assertIn("BLANK FRAME 0", " ".join(self.audit_page(fade, "1")))
+        self.assertTrue((self.tmp / "st" / "s-0.png").exists())
+        solid = fade.replace("t < 0.2 ? 0 : 1", "1")
+        self.assertNotIn("BLANK FRAME 0", " ".join(self.audit_page(solid, "1")))
+
     def test_bundled_fonts_are_licensed_and_complete(self):
         d = SK / "assets" / "fonts"
         css = (d / "fonts.css").read_text()
@@ -1072,6 +1107,267 @@ document.getElementById("n").textContent="visit "+localStorage.getItem(k);</scri
         got = json.loads((self.tmp / "captures.json").read_text())
         self.assertEqual(got["a.png"]["v"], "visit 1")
         self.assertEqual(got["b.png"]["v"], "visit 1")  # no storage carried over between shots
+
+
+def load_setup():
+    """scripts/setup.py as a module (it reads the environment on each call, so tests patch os.environ)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pitch_setup_under_test", SCRIPTS / "setup.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def fake_runtime(d: Path) -> Path:
+    """A folder that looks like an installed runtime: an electron bin and gsap."""
+    (d / "node_modules" / ".bin").mkdir(parents=True)
+    (d / "node_modules" / "gsap" / "dist").mkdir(parents=True)
+    (d / "node_modules" / ".bin" / "electron").write_text("")
+    (d / "node_modules" / "gsap" / "dist" / "gsap.min.js").write_text("")
+    return d
+
+
+class V031VoiceTests(Base):
+    """v0.3.1: user-global keys file, --init-env, probe with every option."""
+
+    def cfg(self, text: str | None = None) -> Path:
+        f = self.tmp / "cfg" / "pitch" / ".env"
+        if text is not None:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+        return f
+
+    def mod(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import voice
+        return voice
+
+    def test_file_is_loaded_parsed_and_the_environment_wins(self):
+        v = self.mod()
+        self.cfg("# comment\n\nGEMINI_API_KEY='file-gemini'\nexport ELEVENLABS_API_KEY=\"file-eleven\"\nOTHER=x\nVOICESTUDIO_API_KEY=\n")
+        clean = {k: "" for k in v.ENV_KEYS}
+        with mock.patch.dict(os.environ, {**clean, "XDG_CONFIG_HOME": str(self.tmp / "cfg")}):
+            self.assertEqual(v.env_file(), self.cfg())
+            self.assertEqual(v.env_key("GEMINI_API_KEY"), "file-gemini")  # matching quotes stripped
+            self.assertEqual(v.env_key("ELEVENLABS_API_KEY"), "file-eleven")  # export prefix, double quotes
+            self.assertIsNone(v.env_key("VOICESTUDIO_API_KEY"))  # empty value is no key
+            self.assertNotIn("OTHER", v.read_env(self.cfg()))  # only known keys are read
+        with mock.patch.dict(os.environ, {**clean, "XDG_CONFIG_HOME": str(self.tmp / "cfg"), "GEMINI_API_KEY": "env-gemini"}):
+            self.assertEqual(v.env_key("GEMINI_API_KEY"), "env-gemini")
+
+    def test_default_location_without_xdg(self):
+        v = self.mod()
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp)}), mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("XDG_CONFIG_HOME", None)
+            with mock.patch.object(v.platform, "system", return_value="Linux"):
+                self.assertEqual(v.env_file(), self.tmp / ".config" / "pitch" / ".env")
+            with mock.patch.object(v.platform, "system", return_value="Windows"), mock.patch.dict(os.environ, {"APPDATA": str(self.tmp / "ad")}):
+                self.assertEqual(v.env_file(), self.tmp / "ad" / "pitch" / ".env")
+
+    def test_init_env_creates_private_file_and_never_overwrites(self):
+        r = self.run_voice("--init-env")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), str(self.cfg()))  # only the path
+        text = self.cfg().read_text()
+        self.assertIn("# GEMINI_API_KEY=", text)
+        self.assertIn("# ELEVENLABS_API_KEY=", text)
+        if os.name == "posix":
+            self.assertEqual(self.cfg().stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.cfg().parent.stat().st_mode & 0o777, 0o700)
+        self.cfg("GEMINI_API_KEY=keep-me\n")
+        r = self.run_voice("--init-env")
+        self.assertEqual(r.stdout.strip(), str(self.cfg()))
+        self.assertEqual(self.cfg().read_text(), "GEMINI_API_KEY=keep-me\n")
+        self.assertNotIn("keep-me", r.stdout + r.stderr)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
+    def test_symlinked_env_file_or_folder_is_refused(self):
+        v = self.mod()
+        real = self.tmp / "elsewhere.env"
+        real.write_text("GEMINI_API_KEY=via-link\n")
+        self.cfg("")
+        self.cfg().unlink()
+        self.cfg().symlink_to(real)
+        self.assertEqual(v.read_env(self.cfg()), {})
+        r = self.run_voice("--init-env")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(real.read_text(), "GEMINI_API_KEY=via-link\n")
+        probe = json.loads(self.run_voice("--probe", GEMINI_API_KEY="").stdout)
+        self.assertEqual(probe["env_file_status"], "refused (symlink)")
+        self.assertFalse(probe["gemini"]["key"])
+        self.cfg().unlink()  # and a linked folder
+        folder = self.tmp / "realdir"
+        folder.mkdir()
+        (folder / ".env").write_text("GEMINI_API_KEY=via-dir\n")
+        self.cfg().parent.rmdir()
+        self.cfg().parent.symlink_to(folder)
+        self.assertEqual(v.read_env(self.cfg()), {})
+
+    def test_probe_reports_env_file_and_every_option_without_leaking(self):
+        self.cfg("GEMINI_API_KEY=file-secret-gm-123\n")
+        r = self.run_voice("--probe", GEMINI_API_KEY="", ELEVENLABS_API_KEY="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout)
+        self.assertEqual(d["env_file"], str(self.cfg()))
+        self.assertEqual(d["env_file_status"], "present")
+        for opt in ("voicestudio", "gemini", "elevenlabs", "os_tts", "user_audio", "none"):
+            self.assertIn("ready", d[opt], opt)
+            self.assertIn("status", d[opt], opt)
+        self.assertTrue(d["gemini"]["ready"])  # key came from the file
+        self.assertFalse(d["elevenlabs"]["ready"])
+        self.assertIn("needs setup", d["elevenlabs"]["status"])
+        self.assertIn(str(self.cfg()), d["elevenlabs"]["setup"])
+        self.assertNotIn("file-secret-gm-123", r.stdout + r.stderr)
+        missing = json.loads(self.run_voice("--probe", XDG_CONFIG_HOME=str(self.tmp / "nope")).stdout)
+        self.assertEqual(missing["env_file_status"], "missing")
+
+
+class V031SetupTests(unittest.TestCase):
+    """v0.3.1: shared version-hashed runtime cache, lookup order, symlink refusal, --clean, history path."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        self.s = load_setup()
+        self.s.LEGACY_RUNTIME = self.tmp / "legacy"
+        self.s.STATE = self.tmp / "skillstate"
+        env = {"XDG_CACHE_HOME": str(self.tmp / "cache"), "XDG_STATE_HOME": str(self.tmp / "state"), "HOME": str(self.tmp / "home")}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("PITCH_RUNTIME_DIR", None)
+
+    def test_hash_is_stable_and_short(self):
+        h = self.s.runtime_hash()
+        self.assertRegex(h, r"^[0-9a-f]{12}$")
+        self.assertEqual(h, self.s.runtime_hash())
+        self.assertEqual(self.s.shared_runtime(), self.tmp / "cache" / "pitch" / f"runtime-{h}")
+        with mock.patch.object(self.s.platform, "machine", return_value="aarch64"):
+            arm = self.s.runtime_hash()
+        with mock.patch.object(self.s.platform, "machine", return_value="x86_64"):
+            self.assertNotEqual(arm, self.s.runtime_hash())  # another CPU, another folder
+        with mock.patch.object(self.s.platform, "machine", return_value="arm64"):
+            self.assertEqual(arm, self.s.runtime_hash())  # aarch64 and arm64 are the same CPU
+
+    def test_default_cache_per_os(self):
+        os.environ.pop("XDG_CACHE_HOME")
+        with mock.patch.object(sys, "platform", "darwin"):
+            self.assertEqual(self.s.cache_base(), self.tmp / "home" / "Library" / "Caches" / "pitch")
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertEqual(self.s.cache_base(), self.tmp / "home" / ".cache" / "pitch")
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.tmp / "lad")}):
+            self.assertEqual(self.s.cache_base(), self.tmp / "lad" / "pitch")
+
+    def test_lookup_order_env_then_shared_then_legacy(self):
+        self.assertIsNone(self.s.runtime_dir())
+        fake_runtime(self.s.LEGACY_RUNTIME)
+        self.assertEqual(self.s.runtime_dir(), self.s.LEGACY_RUNTIME)  # v0.3.0 installs keep working
+        fake_runtime(self.s.shared_runtime())
+        self.assertEqual(self.s.runtime_dir(), self.s.shared_runtime())
+        mine = fake_runtime(self.tmp / "mine")
+        os.environ["PITCH_RUNTIME_DIR"] = str(mine)
+        self.assertEqual(self.s.runtime_dir(), mine)
+        self.assertEqual(self.s.electron_path(), mine / "node_modules" / ".bin" / "electron")
+        self.assertEqual(self.s.gsap_path(), mine / "node_modules" / "gsap" / "dist" / "gsap.min.js")
+        os.environ["PITCH_RUNTIME_DIR"] = str(self.tmp / "empty")  # set but not installed: falls through
+        self.assertEqual(self.s.runtime_dir(), self.s.shared_runtime())
+
+    def test_project_node_modules_is_never_borrowed(self):
+        project = self.tmp / "project"
+        fake_runtime(project)
+        old = Path.cwd()
+        os.chdir(project)
+        try:
+            self.assertIsNone(self.s.runtime_dir())
+        finally:
+            os.chdir(old)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
+    def test_symlinked_cache_is_refused(self):
+        real = fake_runtime(self.tmp / "real")
+        self.s.shared_runtime().parent.mkdir(parents=True)
+        self.s.shared_runtime().symlink_to(real)
+        self.assertIsNone(self.s.runtime_dir())  # never trusted
+        with self.assertRaises(SystemExit):
+            self.s.private_dir(self.s.shared_runtime())
+        (self.tmp / "cache" / "pitch").rename(self.tmp / "cache" / "moved")
+        (self.tmp / "cache" / "pitch").symlink_to(self.tmp / "cache" / "moved")  # the pitch folder itself linked
+        self.assertIsNone(self.s.runtime_dir())
+
+    def test_private_dir_is_0700(self):
+        d = self.s.private_dir(self.s.cache_base() / "x")
+        if os.name == "posix":
+            self.assertEqual(d.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "no symlinks")
+    def test_clean_keeps_active_and_removes_the_rest(self):
+        base = self.s.cache_base()
+        keep = fake_runtime(self.s.shared_runtime())
+        old = fake_runtime(base / "runtime-000000000000")
+        outside = fake_runtime(self.tmp / "outside")
+        (base / "runtime-linked").symlink_to(outside)
+        (base / "other").mkdir()
+        self.s.clean()
+        self.assertTrue(keep.exists())
+        self.assertFalse(old.exists())
+        self.assertFalse((base / "runtime-linked").is_symlink())
+        self.assertTrue(outside.exists())  # a link is removed, never followed
+        self.assertTrue((base / "other").exists())  # only runtime-* is touched
+        self.s.clean()  # again: nothing more to do
+
+    def test_history_path_per_os_and_old_file_copied_once(self):
+        os.environ.pop("XDG_STATE_HOME")
+        for plat, rel in (("linux", ".local/state/pitch"), ("darwin", "Library/Caches/pitch")):
+            with mock.patch.object(sys, "platform", plat):
+                self.assertEqual(self.s.history_path(), self.tmp / "home" / rel / "history.md", plat)
+        os.environ["XDG_STATE_HOME"] = str(self.tmp / "state")
+        self.s.STATE.mkdir()
+        (self.s.STATE / "history.md").write_text("## old entry\n")
+        p = self.s.history_path()
+        self.assertEqual(p, self.tmp / "state" / "pitch" / "history.md")
+        self.assertEqual(p.read_text(), "## old entry\n")  # read fallback: the old history is not lost
+        p.write_text("## old entry\n## new entry\n")
+        self.assertEqual(self.s.history_path().read_text(), "## old entry\n## new entry\n")  # not overwritten again
+        self.assertEqual((self.s.STATE / "history.md").read_text(), "## old entry\n")  # old file left alone
+
+    def test_skill_docs_no_longer_point_at_the_old_state_path(self):
+        for f in (SK / "steps").glob("*.md"):
+            self.assertNotIn("$SK/state/history.md", f.read_text().replace("copies the old `$SK/state/history.md`", ""), f.name)
+
+
+class V031HelpTests(unittest.TestCase):
+    """-h and --help print usage and exit 0 without creating a file, in every script."""
+
+    def check(self, cmd: list[str], name: str):
+        for flag in ("--help", "-h"):
+            cwd = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+            home = Path(tempfile.mkdtemp(prefix="pitch-test-home-"))  # outside cwd, so only files the script itself makes show up
+            r = subprocess.run([*cmd, flag], capture_output=True, text=True, cwd=cwd, timeout=120,
+                               env={**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / "c"), "XDG_CACHE_HOME": str(home / "k"),
+                                    "XDG_STATE_HOME": str(home / "s")})
+            self.assertEqual(r.returncode, 0, f"{name} {flag}: {r.stdout[-300:]}{r.stderr[-300:]}")
+            self.assertTrue(r.stdout.strip(), f"{name} {flag} printed no usage")
+            self.assertEqual(sorted(p.name for p in cwd.iterdir()), [], f"{name} {flag} created files")
+
+    def test_python_scripts(self):
+        for f in sorted(SCRIPTS.glob("*.py")):
+            if f.name in ("beatgrid.py", "compose.py"):
+                continue
+            with self.subTest(f.name):
+                self.check([sys.executable, str(f)], f.name)
+
+    @unittest.skipUnless(shutil.which("uv"), "uv not installed")
+    def test_numpy_scripts(self):
+        for name in ("beatgrid.py", "compose.py"):
+            with self.subTest(name):
+                self.check(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / name)], name)
+
+    def test_electron_scripts(self):
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        for name in ("capture.cjs", "render.cjs", "stills.cjs"):
+            with self.subTest(name):
+                self.check([e, str(SCRIPTS / name)], name)
 
 
 class RenderTest(unittest.TestCase):

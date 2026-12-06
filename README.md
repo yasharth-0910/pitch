@@ -6,7 +6,7 @@ Pitch is an agent skill that turns the project in your current folder into launc
 
 https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
-> **v0.3.** The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich). The v0.3 additions (`--ref`, archetypes, the new blocks, 16 music genres, Gemini 3.8 voices) are covered by the offline tests, not yet by a full end-to-end run. Codex and other agents read the same files but are untested.
+> **v0.3.1.** Fixes from the first real v0.3 run: a voice question on the plan card and keys kept outside the project, a shared runtime cache, side-effect-free `--help`, and two audit fixes (light themes, blank first frame). The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich). The v0.3 additions (`--ref`, archetypes, the new blocks, 16 music genres, Gemini 3.8 voices) are covered by the offline tests, not yet by a full end-to-end run. Codex and other agents read the same files but are untested.
 
 ## Install
 
@@ -66,7 +66,12 @@ Everything lands in `demo-output/`: the videos, a poster frame, thumbnails, subt
 | System voice | macOS `say`, Windows SAPI, Linux `espeak-ng` | free, stays local |
 | `none` | captions carry the message | |
 
-`voice.py --probe` reports what works right now (booleans only, never a key). Each video picks a voice and style for its look instead of reusing a default.
+`voice.py --probe` reports every option (VoiceStudio, Gemini, ElevenLabs, system voice, your own recording, none) as ready or needs setup, plus where the keys file is (booleans only, never a key). Each video picks a voice and style for its look instead of reusing a default.
+
+**Where things live (v0.3.1).**
+- **Keys:** `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\pitch\.env` on Windows), never a project's `.env`. `python3 $SK/scripts/voice.py --init-env` creates it (folder `0700`, file `0600`, never overwrites) and prints the path; open it locally and paste a key after `GEMINI_API_KEY=` or `ELEVENLABS_API_KEY=`. The shell environment wins over the file. Symlinked files are refused.
+- **Render runtime** (Electron + GSAP, about 100 MB): shared by every project in `<cache>/pitch/runtime-<hash>` (`$XDG_CACHE_HOME`, else `~/Library/Caches` on macOS, `~/.cache` on Linux, `%LOCALAPPDATA%` on Windows). The hash covers the pinned versions, OS and CPU. Lookup order: `$PITCH_RUNTIME_DIR`, the shared cache, then an old `$SK/runtime/` (so v0.3.0 installs keep working). A project's `node_modules` is never used. `setup.py --clean` deletes stale `runtime-*` folders.
+- **History** of past looks and voices: `$XDG_STATE_HOME/pitch/history.md`, else `~/Library/Caches/pitch/history.md` (macOS), `~/.local/state/pitch/history.md` (Linux) or `%LOCALAPPDATA%\pitch\history.md`. `setup.py --history` prints it and copies the old `$SK/state/history.md` over once.
 
 **Music and sound**
 
@@ -103,21 +108,21 @@ Nothing else: no telemetry. It skips `.env*` files and credentials, captures onl
 
 | Command | Does |
 |---|---|
-| `python3 $SK/scripts/setup.py [--install] [--test]` | check tools, install the renderer, test render |
+| `python3 $SK/scripts/setup.py [--install] [--test] [--clean]` | check tools, install the renderer, test render, prune old runtimes |
 | `python3 $SK/scripts/ref.py <file \| folder \| URL> [--allow-remote]` | reference contact sheet and style numbers |
 | `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app |
 | `python3 $SK/scripts/term.py session.json` | record real terminal commands |
 | `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop audit |
 | `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only]` | render to mp4, or rebuild only its audio |
 | `uv run --no-project --with numpy python $SK/scripts/compose.py --genre phonk --seconds 22 --seed 4` | compose a soundtrack (`--list`) |
-| `python3 $SK/scripts/voice.py --probe \| --list-voices \| try \| speak` | voice-over |
+| `python3 $SK/scripts/voice.py --probe \| --init-env \| --list-voices \| try \| speak` | voice-over |
 | `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4` | voice over music, loudness-matched |
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `runtime not installed` | `python3 $SK/scripts/setup.py --install` |
+| `runtime not installed` | `python3 $SK/scripts/setup.py --install` (installs to the shared cache) |
 | a screenshot was "skipped" | the page showed something like a key or an email: use demo data |
 | `FONT FALLBACK` | ship the font file next to the scene (`@font-face`) or change the stack |
 | `--ref` refused a file | it's outside the project: copy it into `demo-output/` |

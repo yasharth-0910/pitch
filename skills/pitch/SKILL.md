@@ -33,7 +33,7 @@ The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
 ## Ground rules (they hold at every step and beat everything else)
 
 - **The project's own rules come first** (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING`, license and data notes).
-- **Local and private.** Nothing about the project leaves the machine, except the narration text when the user picked a cloud voice. Never send code, screenshots, data or file names anywhere. Read no `.env*`, keys, credentials or private data. `voice.py` reads its own key and never prints it.
+- **Local and private.** Nothing about the project leaves the machine, except the narration text when the user picked a cloud voice. Never send code, screenshots, data or file names anywhere. Read no `.env*`, keys, credentials or private data. `voice.py` reads its own keys (environment, then `~/.config/pitch/.env`) and never prints them.
 - **Real, not fake.**
   - Show the real product, real output and real project material.
   - Never invent numbers, quotes, users or features.
@@ -55,7 +55,7 @@ python3 $SK/scripts/setup.py
 ```
 
 - It checks ffmpeg, Node 20+, Python 3.10+, the render runtime and the voice providers.
-- If the runtime is missing, ask, then run `setup.py --install`: the bundled headless browser, Electron + GSAP, about 100 MB, installed into `$SK/runtime/` only.
+- If the runtime is missing, ask, then run `setup.py --install`: the bundled headless browser, Electron + GSAP, about 100 MB, installed into the shared cache (`<cache>/pitch/runtime-<hash>`, or `$PITCH_RUNTIME_DIR`), never into the project or its `node_modules`. An old `$SK/runtime/` is still found. `setup.py --clean` removes stale `runtime-*` folders.
 
 ## The steps
 

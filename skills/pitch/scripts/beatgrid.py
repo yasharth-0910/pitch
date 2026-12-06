@@ -27,6 +27,9 @@ def load(path: str) -> np.ndarray:
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     path = sys.argv[1]
     drop_at = float(sys.argv[sys.argv.index("--drop-at") + 1]) if "--drop-at" in sys.argv else None
     x = load(path)

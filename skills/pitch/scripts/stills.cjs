@@ -5,9 +5,12 @@
 // Writes <out>/s-<t>.png and <out>/sheet.png. Needs ffmpeg. No network: http pages must be on localhost.
 // Prints FONT FALLBACK for any font the page names but can't use (a gate failure, see steps/render.md).
 // --audit: pass ONE settled time per scene, in order; prints an anti-slop line per still and a summary:
-//   LOW CONTRAST (the brightest and darkest tenth of the frame are too close), NEAR EMPTY (almost no edges),
+//   LOW CONTRAST (the 1st and 99th percentile of brightness are too close: washed out. Small dark ink on pale paper
+//   passes), NEAR EMPTY (almost no edges), BLANK FRAME 0 (t=0 is near empty: feeds autoplay from frame 0, so it must
+//   already show the opening visual; a still at t=0 is taken for this even when you did not list it),
 //   SAME LAYOUT (the frame is nearly the same picture as the scene before), PURPLE GLOW (mostly dark violet: the
 //   default AI SaaS look), and SAME PACING when every scene gap is within 0.15 s of the others.
+require("./help.cjs")(__filename);
 const { app, BrowserWindow } = require("electron");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -24,23 +27,28 @@ app.commandLine.appendSwitch("force-device-scale-factor", "2");
 app.on("window-all-closed", () => {});
 // 32x32 RGB of a still, from ffmpeg (no image libraries needed).
 const tiny = (f) => execFileSync("ffmpeg", ["-loglevel", "error", "-i", f, "-vf", "scale=32:32:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
-function audit(files, times) {
+function analyze(f) { // brightness per cell of the 32x32 picture, violet cells, edge strength
+  const px = tiny(f), n = px.length / 3, Y = [];
+  let violet = 0, edges = 0;
+  for (let k = 0; k < n; k++) {
+    const [r, g, b] = [px[3 * k], px[3 * k + 1], px[3 * k + 2]];
+    Y.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx < 150 && mx - mn > 30 && b === mx && r > g + 10) violet++;
+  }
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 31; x++) edges += Math.abs(Y[y * 32 + x + 1] - Y[y * 32 + x]) + Math.abs((Y[(y + 1) * 32 + x] ?? Y[y * 32 + x]) - Y[y * 32 + x]);
+  return { Y, n, violet, edges: edges / (32 * 31 * 2 * 255) };
+}
+function audit(files, times, zero) {
   let flags = 0, prev = null;
+  const e0 = analyze(zero).edges;
+  if (e0 < 0.004) { flags++; console.log(`audit frame 0: edges ${e0.toFixed(3)}  BLANK FRAME 0 (show the opening visual or headline at t=0, not a fade-in from empty)`); }
+  else console.log(`audit frame 0: edges ${e0.toFixed(3)}  ok`);
   files.forEach((f, i) => {
-    const px = tiny(f), n = px.length / 3, Y = [], issues = [];
-    let violet = 0;
-    for (let k = 0; k < n; k++) {
-      const [r, g, b] = [px[3 * k], px[3 * k + 1], px[3 * k + 2]];
-      Y.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-      if (mx < 150 && mx - mn > 30 && b === mx && r > g + 10) violet++;
-    }
+    const { Y, n, violet, edges } = analyze(f), issues = [];
     const sorted = [...Y].sort((a, c) => a - c);
-    const contrast = (sorted[Math.floor(n * 0.95)] - sorted[Math.floor(n * 0.05)]) / 255;
-    let edges = 0;
-    for (let y = 0; y < 32; y++) for (let x = 0; x < 31; x++) edges += Math.abs(Y[y * 32 + x + 1] - Y[y * 32 + x]) + Math.abs((Y[(y + 1) * 32 + x] ?? Y[y * 32 + x]) - Y[y * 32 + x]);
-    edges /= 32 * 31 * 2 * 255;
-    if (contrast < 0.35) issues.push("LOW CONTRAST");
+    const contrast = (sorted[Math.floor(n * 0.99)] - sorted[Math.floor(n * 0.01)]) / 255;
+    if (contrast < 0.25) issues.push("LOW CONTRAST");
     if (edges < 0.004) issues.push("NEAR EMPTY");
     if (violet / n > 0.35) issues.push("PURPLE GLOW");
     if (prev) {
@@ -68,15 +76,17 @@ app.whenReady().then(async () => {
   win.setContentSize(W / 2, H / 2);
   await new Promise((r) => setTimeout(r, 600));
   console.log("duration", await js("window.__duration"));
-  const files = [];
-  for (const t of times) {
+  const shot = async (t) => {
     await js(`window.__seek(${Number(t)})`);
     await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"); // let a busy page finish painting this frame
     await fontcheck();
     const f = path.join(outDir, `s-${t}.png`);
     fs.writeFileSync(f, (await win.webContents.capturePage()).toPNG());
-    files.push(f);
-  }
+    return f;
+  };
+  const files = [], auditing = process.argv.includes("--audit");
+  const zero = auditing && !times.some((t) => Number(t) === 0) ? await shot(0) : null; // first, so seeks stay forward; not on the sheet
+  for (const t of times) files.push(await shot(t));
   for (const f of missing) console.log(`FONT FALLBACK: "${f}" is not available, so that text uses a fallback font`);
   const vertical = H > W;
   const band = vertical
@@ -93,6 +103,6 @@ app.whenReady().then(async () => {
       : [...chains, ...blanks, `${all}xstack=inputs=${cols * rows}:grid=${cols}x${rows}`].join(";"),
     "-frames:v", "1", path.join(outDir, "sheet.png")]);
   console.log("wrote " + path.join(outDir, "sheet.png") + ", left to right, top to bottom: " + times.map((t) => t + " s").join(", "));
-  if (process.argv.includes("--audit")) audit(files, times.map(Number));
+  if (auditing) audit(files, times.map(Number), zero || files[0]);
   app.quit();
 }).catch((e) => { console.error(e.message); app.exit(1); });

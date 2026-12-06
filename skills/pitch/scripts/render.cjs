@@ -17,6 +17,7 @@
 // Fonts: frame 0 waits for document.fonts.ready; any font a text element names first but the page can't use prints a
 // FONT FALLBACK line (the render goes on, but the stills gate treats it as a failure).
 // Needs ffmpeg on PATH. No network: http pages must be on localhost.
+require("./help.cjs")(__filename);
 const { app, BrowserWindow } = require("electron");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");

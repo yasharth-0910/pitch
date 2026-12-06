@@ -19,6 +19,7 @@ Write the reason in `## Design` ("terminal-noir: a CLI for secrets scanning, bra
 - **One signature device** that belongs only to this project and carries its core idea: a mark, a motion, an object from its world. It's the one memorable thing; keep everything around it quiet.
 - **Motion:** read `recipes/motion.md`. Pick a style vocabulary and **2 or 3 move families**, and stay with them for the whole video, whatever the motion level.
 - **Sound:** a genre or track, and which moments get a hit.
+- **Frame 0 is a real frame:** feeds autoplay from frame 0 and ignore poster thumbnails, so the opening visual or headline is already on screen at `t=0`. Never fade in from an empty background; animate in from a state that already shows something. `stills.cjs --audit` flags a near-blank frame 0 as BLANK FRAME 0.
 - **End card:** built as the conclusion, not a logo slide.
 
 ## With a reference
@@ -69,7 +70,7 @@ The safe width is about 920 px (80 px side margins). A phone shows the frame at 
 
 ## Originality check
 
-1. Read `$SK/state/history.md` if it exists (it starts empty and grows with each delivery). The new design must differ from every entry in palette, framing, signature device, hook type and transitions.
+1. Read the history file (the path `python3 $SK/scripts/setup.py --history` prints; it starts empty and grows with each delivery). The new design must differ from every entry in palette, framing, signature device, hook type and transitions.
 2. Avoid the generic defaults that read as AI-made, unless the project's own brand already is one:
    - cream with a serif and a terracotta accent;
    - near-black with one neon accent;

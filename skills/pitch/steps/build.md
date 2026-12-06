@@ -2,7 +2,7 @@
 
 For each video:
 1. Copy `$SK/template/` to `$OUT/work/<type>/`.
-2. Copy in fresh from the skill, every time: `$SK/runtime/node_modules/gsap/dist/gsap.min.js`, `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`, `dither.js`, `wall.js`, `polarity.js`, `browser.js`; load them after `motion.js`), the captures (`shots/`), recordings (`.rec.js`), word timings (`-words.js`), the fonts (the project's own files, or `$SK/assets/fonts/` copied as `fonts/` with `<link rel="stylesheet" href="fonts/fonts.css">` in the head) and the music.
+2. Copy in fresh from the skill, every time: the file `python3 $SK/scripts/setup.py --gsap` prints (`gsap.min.js`), `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`, `dither.js`, `wall.js`, `polarity.js`, `browser.js`; load them after `motion.js`), the captures (`shots/`), recordings (`.rec.js`), word timings (`-words.js`), the fonts (the project's own files, or `$SK/assets/fonts/` copied as `fonts/` with `<link rel="stylesheet" href="fonts/fonts.css">` in the head) and the music.
 3. Set `CONFIG` in `scene.js`:
    - size and fps from `config.json`;
    - `out: "../../<type>.mp4"`;

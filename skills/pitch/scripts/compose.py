@@ -587,6 +587,9 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
 
 
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
     a = sys.argv[1:]
     if "--list" in a or not a:
         for name, g in GENRES.items():

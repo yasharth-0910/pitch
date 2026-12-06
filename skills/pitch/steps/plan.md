@@ -15,21 +15,42 @@ Users rarely name flags. Map what they say, then confirm with the plan card belo
 | "retro", "pixel", "8-bit" | `brutalist-pixel` | `chiptune` | `Sadachbia`, "lively, quick" | `bold` | `standard` |
 | "serious", "enterprise", "trustworthy" | `swiss-editorial` | `minimal-tech` or `cinematic` | `Schedar`, "even, measured" | `calm` | `standard` |
 | "quick one", "just a short" / "go all out", "make it perfect" | | | | | `quick` / `max` |
-| "no voice", "no music", "use my track x.mp3", "like ./ref.mp4" | voice `none`; music none; the user's track; `--ref` | | | | |
+| "no voice" / "music only", "no music", "use my track x.mp3", "like ./ref.mp4" | voice `none` (only when they say so); music none; the user's track; `--ref` | | | | |
 
 The project's brand and the honesty rules still win over every row. When the user's words don't name a look, pick the archetype from the project's domain (`steps/design.md`), never a default; `brutalist-pixel` only when they ask for pixel, retro or 8-bit, or the project is.
 
 ## The plan card (show it before building)
 
-Five lines, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
+Six lines, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
 
 ```
 Format   short 20 s + demo 90 s · effort standard · motion bold
 Look     terminal-noir · accent #39ff88 (from tailwind.config.js) · logo public/logo.svg
-Sound    breakbeat seed 12 variant 3 · voice Gemini Algenib "low, dry, quick" (ready)
+Sound    breakbeat seed 12 variant 3 · sfx on the slams
+Voice    Gemini Algenib "low, dry, quick" (ready)
 Proof    1) `tool convert sample.md` output  2) the diff it writes  3) README benchmark, with its caveat
-Say      go · faster · calmer · no voice · elevenlabs · max effort · use ./ref.mp4 · other look
+Say      go · faster · calmer · music only · elevenlabs · max effort · use ./ref.mp4 · other look
 ```
+
+## The Voice row (never skipped, never silently "no voice")
+
+Every card has a `Voice` row. Fill it from `voice.py --probe` and the user's words. Write `music only` only when the user asked for music only or no voice.
+
+If `--probe` shows no ready neural voice (`voicestudio` and `gemini` both not ready), and the user has not already chosen, **ask whether they want voiceover** and show all six options:
+
+1. **VoiceStudio:** free local neural voice. Start the app if it is installed.
+2. **Gemini 3.8 TTS:** 30+ voices, free tier. Needs `GEMINI_API_KEY` in `~/.config/pitch/.env`.
+3. **ElevenLabs:** paid, opt-in. Needs `ELEVENLABS_API_KEY` in `~/.config/pitch/.env`.
+4. **Your own recording:** a local `.m4a`, `.wav` or `.mp3` file.
+5. **OS built-in voice:** `say` or `espeak-ng`, offline, basic.
+6. **Music only:** no voiceover.
+
+If a neural voice is ready, put it in the row and let the user override it.
+
+**API key safety (hard rule).** Never ask the user to paste an API key into chat. Never tell them to put a key in the target repository's `.env`. If they pick Gemini or ElevenLabs and `--probe` shows no key:
+1. Run `python3 $SK/scripts/voice.py --init-env`. It creates the file if missing (never overwrites) and prints only its path.
+2. Tell them to open that exact file on their own machine (macOS: `open -e ~/.config/pitch/.env`), paste the key after the matching `=`, save, and reply `done`.
+3. Run `voice.py --probe` again and check the provider says ready. Do not read the file's contents.
 
 Wait for "go" or an override, apply it, and only reprint the card if something changed. If no one can answer, go with the card and say so in the report. ElevenLabs, extra Gemini requests and installs still need their own yes.
 
@@ -44,7 +65,7 @@ If there is a reference (`$OUT/work/ref/ref-style.json`), pace from it: use its 
 ## Add to `plan.md`, per video
 
 - **Scenes:** times and what's on screen. Cuts sit on the music's beats.
-- **The hook** (first 2 seconds): the viewer's problem, or the product's most surprising true detail. Use a hook type the history (`$SK/state/history.md`) hasn't used.
+- **The hook** (first 2 seconds): the viewer's problem, or the product's most surprising true detail. Use a hook type the history (the path `python3 $SK/scripts/setup.py --history` prints) hasn't used.
 - **Voice lines,** with start times, or "no voice".
 - **Music:**
   - the user's track, analysed with `beatgrid.py`;

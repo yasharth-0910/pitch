@@ -8,6 +8,8 @@ Find the project's type in `recipes/capture.md` and follow its notes. Every type
 4. **Ask the user** for screenshots or a recording, with an exact shot list.
 5. **Tell the story from real code and output.**
 
+**Two strikes, then ask.** If the dev server won't start, or a page is behind a login or keeps failing, try one fix (the documented command, a seeded test account the project ships). On the second failure stop: never loop, never fake the UI. Ask the user for 2 to 4 screenshots or a short screen recording of the exact flows (name them), saved into `demo-output/byo/`, and carry on with those.
+
 ## Tools
 
 **Web UI:**
@@ -37,6 +39,10 @@ Run commands in a sandbox copy or a samples folder, never against the user's rea
 - **Proof is the product doing its job:** a real query and its answer, a real command and its output, an eval or test result, a live UI state.
 - **Never use `ls`, `ls -la`, `tree`, `find`, `pwd`, `cat` of a config or any directory listing as proof.** A file list proves nothing. If no real run is possible, go down the ladder instead.
 - **Legible on a phone:** in a `short`, a terminal or screenshot spans at least 90% of the safe width and its text renders at 36 px or more. Record terminals for a `short` at 40 to 50 `cols` and 12 to 18 `rows`; crop screenshots to the region that matters. Never a small box in a big empty frame.
+
+## Turning shots into motion
+
+Flat screenshots on black are on the banlist. Frame them the way the archetype does: a device or window with soft depth (`hardware-clean`, where `blocks/wall.js` can stage several captures), a grid crop with a rule (`swiss-editorial`), terminal chrome (`terminal-noir`), `blocks/browser.js` for a web product's closing beat. At effort `max`, give at least one section that archetype's staging.
 
 ## Before moving on
 

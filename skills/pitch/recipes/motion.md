@@ -27,6 +27,9 @@ Read this before building scenes at any motion level. `presets.md` says how much
 | Shapes | `draw` (SVG strokes), `burst` (particles) | underline the key result, connect two things (an answer to its source), celebrate a real milestone |
 | UI | `cursor` (with click ripples), template `typeIn` | show a real flow being used: move, click, the result appears |
 | Audio-reactive | `react` with `beatgrid.py --envelope` | subtle life in backgrounds, glows, the logo on the end card |
+| Craft blocks | `Dither.wipe` / `Dither.field`, `Wall.mount`, `Polarity.mount` / `.counter`, `Browser.mount` | pixel dissolves and an ambient floor; a 3D wall of real screens; crisp 3-color flips and `01 / 03` counters; a URL typed and the real CTA clicked (each counts toward the 2 or 3 families) |
+
+**Block scope:** `Dither.*` only in `brutalist-pixel` videos (or when a `--ref` shows pixel dithering), never as generic texture. Pick at most one or two of the craft blocks per video, the ones the archetype calls for; never all four.
 
 `chars(sel)` splits text into per-character spans (used by `rise`, `stretch`, `scramble`, `wave`). Don't animate the same property of the same element with two moves at once. Wrap it, and move the wrapper.
 

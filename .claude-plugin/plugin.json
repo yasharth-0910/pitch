@@ -1,7 +1,7 @@
 {
   "name": "pitch",
   "description": "Turn your project into honest, original videos made from the real product: a vertical Short, a teaser and a voiced demo, with a look designed for each project. Local first, no telemetry.",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "author": { "name": "Yasharth Singh", "url": "https://github.com/yasharth-0910" },
   "license": "MIT",
   "homepage": "https://github.com/yasharth-0910/pitch",

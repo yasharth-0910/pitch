@@ -1,0 +1,13 @@
+/* Bundled open-source fonts for the archetypes (steps/design.md), so offline renders never fall back.
+   All SIL Open Font License 1.1 (OFL-*.txt here). Source: github.com/google/fonts (ofl/<family>/), subset to
+   Latin (+ arrows and a few squares) and converted to woff2 with fontTools:
+     pyftsubset <file>.ttf --unicodes=U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,
+       U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215,U+25A0-25A1,U+25CF,U+FEFF,U+FFFD
+       --layout-features='*' --flavor=woff2
+   Use: copy this folder next to scene.html as fonts/, and add <link rel="stylesheet" href="fonts/fonts.css">. */
+@font-face { font-family: "Space Grotesk"; src: url(SpaceGrotesk-Variable.woff2) format("woff2"); font-weight: 300 700; font-style: normal; }
+@font-face { font-family: "JetBrains Mono"; src: url(JetBrainsMono-Variable.woff2) format("woff2"); font-weight: 100 800; font-style: normal; }
+@font-face { font-family: "Silkscreen"; src: url(Silkscreen-Regular.woff2) format("woff2"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Silkscreen"; src: url(Silkscreen-Bold.woff2) format("woff2"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Instrument Serif"; src: url(InstrumentSerif-Regular.woff2) format("woff2"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Instrument Serif"; src: url(InstrumentSerif-Italic.woff2) format("woff2"); font-weight: 400; font-style: italic; }

@@ -1,6 +1,8 @@
 // Renders a scene page to an mp4, frame by frame (smooth at any machine speed).
-// Usage: electron render.cjs <page.html | http://localhost...> [--from S --to S] [--still S --out file.jpg|png]
+// Usage: electron render.cjs <page.html | http://localhost...> [--from S --to S] [--still S --out file.jpg|png] [--audio-only]
 //   --from/--to: a partial render to check timing (written as <out>-part.mp4).
+//   --audio-only: keep the picture of the existing <out> (copied, not re-encoded) and rebuild only its audio from the
+//   page's current music and sfx: for "swap the song" edits, in seconds instead of a full render.
 //   --still: one frame at time S as an image (thumbnails, social cards), plus <file>-small.png at YouTube's
 //   small thumbnail size (168 px wide) to check it still reads.
 // The page must define (template/scene.js does):
@@ -12,6 +14,8 @@
 // With `poster`, frame 0 shows the frame at that time (feeds use frame 0 as the thumbnail) and <out>.jpg is written.
 // AAC can overshoot the limiter on loud or sharp sounds, so the encoded file's true peak is measured and, if it is
 // over -1 dB, the audio is encoded again that much quieter (the picture is copied).
+// Fonts: frame 0 waits for document.fonts.ready; any font a text element names first but the page can't use prints a
+// FONT FALLBACK line (the render goes on, but the stills gate treats it as a failure).
 // Needs ffmpeg on PATH. No network: http pages must be on localhost.
 const { app, BrowserWindow } = require("electron");
 const { spawn, spawnSync } = require("node:child_process");
@@ -19,6 +23,7 @@ const { once } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const FONTCHECK = require("./fontcheck.cjs");
 
 const argv = process.argv.slice(2);
 const target = argv.find((a) => a.endsWith(".html") || a.startsWith("http"));
@@ -49,12 +54,18 @@ app.whenReady().then(async () => {
   const js = (s) => win.webContents.executeJavaScript(s);
   const timeout = new Promise((_, no) => setTimeout(() => no(new Error("page not ready after 60 s")), 60000));
   await Promise.race([js("window.__ready"), timeout]);
+  await js("document.fonts.ready.then(() => true)");
+  const missing = new Set(); // sampled through the video: text often only exists once its scene is seeked
+  const fontcheck = async () => {
+    for (const f of await js(FONTCHECK)) if (!missing.has(f)) { missing.add(f); console.log(`FONT FALLBACK: "${f}" is not available, so that text uses a fallback font. Ship the font file next to the page (@font-face) or change the stack.`); }
+  };
   const cfg = { fps: 30, audioFrom: 0, ...(await js("window.__render")) };
   win.setContentSize(Math.round(cfg.width / SCALE), Math.round(cfg.height / SCALE));
   await new Promise((r) => setTimeout(r, 600));
   const dur = await js("window.__duration");
   const from = opt("--from") ?? 0, to = Math.min(opt("--to") ?? dur, dur);
   const partial = from > 0 || opt("--to") != null;
+  const audioOnly = argv.includes("--audio-only");
   const n = Math.round((to - from) * cfg.fps);
   const out = path.resolve(base, partial ? cfg.out.replace(/\.mp4$/, "") + "-part.mp4" : cfg.out);
   fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -62,12 +73,12 @@ app.whenReady().then(async () => {
   // After the page's own seek, wait two more frames: a page doing real work each frame (canvas grain, particles,
   // reactive moves) can otherwise hand back the previous frame, shifting the whole video by one.
   const settle = () => js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-  const shot = async (t) => { await js(`window.__seek(${t})`); await settle(); return (await win.webContents.capturePage()).toPNG(); };
+  const shot = async (t, check = false) => { await js(`window.__seek(${t})`); await settle(); if (check) await fontcheck(); return (await win.webContents.capturePage()).toPNG(); };
   if (opt("--still") != null) {
     const i = argv.indexOf("--out");
     const file = path.resolve(i >= 0 ? argv[i + 1] : path.resolve(base, cfg.out.replace(/\.mp4$/, "-still.png")));
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const png = await shot(opt("--still"));
+    const png = await shot(opt("--still"), true);
     for (const [dst, vf] of [[file, `scale=${cfg.width}:${cfg.height}:flags=lanczos`], [file.replace(/\.(jpg|jpeg|png)$/i, "") + "-small.png", "scale=168:-2:flags=lanczos"]]) {
       const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-i", "-", "-vf", vf, ...(/\.jpe?g$/i.test(dst) ? ["-q:v", "2"] : []), dst]);
       ff.stdin.end(png);
@@ -78,7 +89,7 @@ app.whenReady().then(async () => {
     return;
   }
   let poster = null;
-  if (cfg.poster != null && !partial) {
+  if (cfg.poster != null && !partial && !audioOnly) {
     // The poster comes from a second, fresh copy of the page, so the main render only ever seeks forward.
     // (Seeking back after a later frame can leave fromTo/to tweens on the same property in a wrong state.)
     const pw = new BrowserWindow({ width: Math.round(cfg.width / SCALE), height: Math.round(cfg.height / SCALE), useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
@@ -121,22 +132,28 @@ app.whenReady().then(async () => {
         `afade=t=out:st=${Math.max(0, len - 1.5).toFixed(3)}:d=1.5,alimiter=limit=0.89:level=0,volume=${db.toFixed(2)}dB[aout]`,
        "-map", "0:v", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     : [];
-  const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio(0),
+  if (audioOnly) {
+    if (!fs.existsSync(out)) throw new Error(`--audio-only needs an existing render at ${out}`);
+    if (!chains.length) throw new Error("--audio-only: the page has no music and no sound effects");
+    const tmp = out.replace(/\.mp4$/, "") + "-audio.mp4";
+    await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(0), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
+    fs.renameSync(tmp, out);
+  }
+  const ff = audioOnly ? null : spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio(0),
     "-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", "-preset", "slow", "-crf", "20",
     "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] });
-  const done = ffmpegDone(ff);
-  console.log(`rendering ${n} frames (${(n / cfg.fps).toFixed(1)} s of video), roughly ${Math.max(1, Math.round(n * 0.12))} s at 0.12 s a frame`);
+  const done = audioOnly ? null : ffmpegDone(ff);
+  if (!audioOnly) console.log(`rendering ${n} frames (${(n / cfg.fps).toFixed(1)} s of video), roughly ${Math.max(1, Math.round(n * 0.12))} s at 0.12 s a frame`);
   const started = Date.now();
-  for (let i = 0; i < n; i++) {
-    const png = i === 0 && poster ? poster : await shot(from + i / cfg.fps);
+  for (let i = 0; i < (audioOnly ? 0 : n); i++) {
+    const png = i === 0 && poster ? poster : await shot(from + i / cfg.fps, i % 30 === 1);
     if (!ff.stdin.write(png)) await once(ff.stdin, "drain");
     if (i % 150 === 0 && i > 0) {
       const left = ((Date.now() - started) / i) * (n - i) / 1000;
       console.log(`frame ${i} of ${n}, about ${left < 90 ? Math.round(left) + " s" : Math.round(left / 60) + " min"} left`);
     }
   }
-  ff.stdin.end();
-  await done;
+  if (!audioOnly) { ff.stdin.end(); await done; }
   for (let pass = 0, gain = 0; chains.length; pass++) {
     const peak = truePeak(out);
     if (peak === null || peak <= -1) break;
@@ -147,6 +164,6 @@ app.whenReady().then(async () => {
     await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(gain), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
     fs.renameSync(tmp, out);
   }
-  console.log(`wrote ${out} (${n} frames, ${(n / cfg.fps).toFixed(2)} s)`);
+  console.log(audioOnly ? `wrote ${out} (new audio, picture copied)` : `wrote ${out} (${n} frames, ${(n / cfg.fps).toFixed(2)} s)`);
   app.quit();
 }).catch((e) => { console.error("render failed: " + e.message); app.exit(1); });

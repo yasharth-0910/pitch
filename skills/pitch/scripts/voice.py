@@ -4,16 +4,22 @@ Providers (pick with --provider, or setup.py --voice NAME; "auto" tries them in 
   voicestudio  local VoiceStudio app (ElevenLabs-compatible API, default http://127.0.0.1:3900/elevenlabs).
                Free, fully local, exact character timings. Its default OmniVoice model is
                non-commercial (CC-BY-NC): pick a commercial engine in its Model Manager for commercial videos.
-  gemini       Gemini TTS, free tier: 3 requests/min and 10/day per model, reset at midnight Pacific.
-               Only the narration text is sent. Ledger, pacing and model fallback keep it inside the budget.
+  gemini       Gemini 3.8 TTS (gemini-3.8-flash-tts, then gemini-3.8-flash-lite-tts), free tier: 3 requests/min and
+               10/day per model, reset at midnight Pacific. Only the narration text (and --style) is sent. Ledger,
+               pacing and model fallback keep it inside the budget. 30 prebuilt voices (--list-voices); any other
+               id (Extended Voice Library, custom voice_... / voicekey_...) is sent as voiceConfig.voice.
   os           the system voice (macOS `say`, Windows SAPI, Linux espeak-ng). Free, local, basic.
   elevenlabs   ElevenLabs (paid, per character; ELEVENLABS_API_KEY). Only the narration text is sent. Never chosen
                by "auto"; prints the character count and sends nothing without --yes.
 
 Commands:
   status                        providers available, Gemini budget left today; sends nothing
-  voices [--provider P]         list the voices a provider offers (VoiceStudio, ElevenLabs: one list request)
-  try "<text>" [--provider P] [--voice V] [--yes]
+  --probe                       one JSON line: which providers work right now (booleans and names, never a key)
+  voices | --list-voices [--provider P]
+                                the voices a provider offers: Gemini's 30 and ElevenLabs' curated archetypes
+                                with style tags and roles (offline); VoiceStudio, OS and the ElevenLabs account
+                                list are asked locally / with one list request
+  try "<text>" [--provider P] [--voice V] [--style S] [--model M] [--yes]
                                 voice one sample line into demo-output/voice-tries/ to compare voices
                                 (Gemini: 1 request from the daily budget; ElevenLabs: paid, needs --yes)
   speak <script.json>           voice every line that changed (whole script in as few requests as possible)
@@ -22,8 +28,15 @@ Commands:
   note <model> <n>              record Gemini requests made elsewhere today
   models                        one Gemini models.list request; drops model ids this key doesn't offer
 
-script.json: {"voice": "Fola", "end": 21.96, "lines": [{"t": 0.3, "text": "..."}, ...]}
-  "voice" is a voice name for the chosen provider (empty = the provider's default).
+Options for speak/redo/try: --voice V, --style "<delivery direction>", --model M (override the script's
+"voice", "style", "model").
+  --style  Gemini only: sent as speech_metadata.style, so the direction is never read aloud.
+  --model  Gemini: one of the config models, tried first. ElevenLabs: eleven_multilingual_v2 (default, steady)
+           or eleven_v4 (expressive launch cuts), or any model id the account has.
+
+script.json: {"voice": "Kore", "style": "calm, warm, unhurried", "end": 21.96, "lines": [{"t": 0.3, "text": "..."}, ...]}
+  "voice" is a voice name for the chosen provider (empty = the provider's default). ElevenLabs takes an archetype
+  name from --list-voices or any raw voice id.
 Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json. When the provider returns timing
 (VoiceStudio, ElevenLabs), meta.json also holds each word's start and end inside its clip, for synced captions
 (captions.py; providers without timing get estimated word times there).
@@ -80,6 +93,73 @@ _test_api = os.environ.get("PITCH_TEST_GEMINI_API", "")
 if is_local_url(_test_api):
     GEMINI_API = _test_api
 GEMINI_MODELS = [(m["id"], m["rpm"], m["rpd"]) for m in CONFIG["voice"]["gemini"]["models"]]
+
+# Gemini's 30 prebuilt voices: Google's style tag, and the kind of video each suits.
+GEMINI_VOICES = {
+    "Zephyr": ("bright", "upbeat launches, consumer apps"),
+    "Puck": ("upbeat", "playful Shorts, fun tools"),
+    "Charon": ("informative", "technical demo walkthroughs"),
+    "Kore": ("firm", "confident launches, dev tools"),
+    "Fenrir": ("excitable", "wild and insane hype cuts"),
+    "Leda": ("youthful", "friendly consumer apps, social"),
+    "Orus": ("firm", "infra, security, serious tools"),
+    "Aoede": ("breezy", "casual walkthroughs, lifestyle"),
+    "Callirrhoe": ("easy-going", "calm tutorials"),
+    "Autonoe": ("bright", "friendly explainers"),
+    "Enceladus": ("breathy", "soft ambient teasers"),
+    "Iapetus": ("clear", "CLIs, docs-style demos"),
+    "Umbriel": ("easy-going", "chill founder walkthroughs"),
+    "Algieba": ("smooth", "premium, hardware-clean products"),
+    "Despina": ("smooth", "polished product tours"),
+    "Erinome": ("clear", "crisp explainers, data tools"),
+    "Algenib": ("gravelly", "trailers, dark terminal looks"),
+    "Rasalgethi": ("informative", "long demos, education"),
+    "Laomedeia": ("upbeat", "bright social Shorts"),
+    "Achernar": ("soft", "gentle apps, writing tools"),
+    "Alnilam": ("firm", "authoritative, enterprise"),
+    "Schedar": ("even", "neutral narrator for long demos"),
+    "Gacrux": ("mature", "research, finance, serious claims"),
+    "Pulcherrima": ("forward", "bold kinetic launches"),
+    "Achird": ("friendly", "onboarding, consumer tours"),
+    "Zubenelgenubi": ("casual", "indie makers, devlogs"),
+    "Vindemiatrix": ("gentle", "calm, under music"),
+    "Sadachbia": ("lively", "energetic, games"),
+    "Sadaltager": ("knowledgeable", "technical deep dives"),
+    "Sulafat": ("warm", "warm storytelling, personal projects"),
+}
+
+# ElevenLabs: distinct archetypes from its default voice library (any raw voice id still works).
+ELEVEN_VOICES = {  # ElevenLabs' Infinity library (the old Default voices retire Dec 31, 2026)
+    "warm-storyteller": ("gOupLcAkjEnguROwi4oS", "Darian", "warm, grounded", "story-led demos, personal projects"),
+    "pro-narrator": ("WQP7cQUF5aAS6Axh5yaa", "Elara", "crisp, professional", "long demo walkthroughs"),
+    "calm-aussie": ("jSuBIjxMKhqIfb0wCK1F", "Baxter", "dry, calm, Australian", "chill founder walkthroughs"),
+    "british-baritone": ("6WwXjDDEMyNmFG95zycZ", "Eldrin", "crisp British baritone", "launch teasers, premium products"),
+    "upbeat-narrator": ("dvbL7qkNGZY1IqPGZAjM", "Elowen", "upbeat, modern", "Shorts, consumer apps"),
+    "bright-explainer": ("ktkP7Nsj67dw2zcplQYt", "Lawrence", "bright, informative", "dev tools, explainers"),
+    "global-anchor": ("BFd5oBc2DDna33pSi4Gf", "Alicia", "polished anchor", "enterprise, announcements"),
+    "friendly-casual": ("QtY3JBOUKEB5xzrRfOKc", "Maisie", "friendly, casual", "onboarding, tutorials"),
+    "upbeat-natural": ("g7LVvkPWALzPxOQbF6OE", "Jade", "upbeat, natural", "playful products, social"),
+    "helpful-natural": ("l7kNoIfnJKPg7779LI2t", "Eddie", "natural, helpful", "calm explainers, under music"),
+}
+
+
+def gemini_voice_config(name: str) -> dict:
+    """VoiceConfig for a voice: the 30 prebuilt ones by name (exact spelling); anything else (Extended Voice
+    Library ids, custom voice_... / voicekey_... ids) goes in "voice" as-is."""
+    hit = next((v for v in GEMINI_VOICES if v.lower() == name.lower()), None)
+    if hit:
+        return {"prebuiltVoiceConfig": {"voiceName": hit}}
+    print(f"  voice {name!r} is not one of the 30 prebuilt Gemini voices: sent as a voice id "
+          "(Extended Voice Library or a custom voice_ / voicekey_ id)")
+    return {"voice": name}
+
+
+def eleven_voice(name: str) -> str:
+    """An archetype or library voice name from ELEVEN_VOICES -> its id; anything else is a raw voice id."""
+    for key, (vid, label, _, _) in ELEVEN_VOICES.items():
+        if name.lower() in (key, label.lower()):
+            return vid
+    return name
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -325,7 +405,7 @@ class VoiceStudio:
             raise Unavailable(f"{self.name} request failed (HTTP {status})")
         take = out / f"take-{first:02d}.wav"
         take.write_bytes(pcm_to_wav(base64.b64decode(res["audio_base64"]), 24000))
-        return split_by_alignment(take, texts, joined, res.get("alignment") or {}, out, first), self.name
+        return split_by_alignment(take, texts, joined, res.get("alignment") or {}, out, first), getattr(self, "model", self.name)
 
 
 # ---------- provider: ElevenLabs (cloud, paid) ----------
@@ -357,7 +437,7 @@ class ElevenLabs(VoiceStudio):
 
     def voice_id(self, voice: str) -> str:
         if voice or CONFIG["voice"]["elevenlabs"]["voice"]:
-            return voice or CONFIG["voice"]["elevenlabs"]["voice"]
+            return eleven_voice(voice or CONFIG["voice"]["elevenlabs"]["voice"])
         if not self._default:  # no voice chosen: the first voice on the account
             vs = self.voices()
             if not vs:
@@ -379,6 +459,7 @@ class Gemini:
         self.key = env_key("GEMINI_API_KEY")
         self.limit = CONFIG["voice"]["gemini"]["max_chars"]
         self.prefer: str | None = None
+        self.style = ""
 
     def available(self) -> str | None:
         if not self.key:
@@ -434,6 +515,7 @@ class Gemini:
         print(f"    requests left today: {self.left()}")
 
     def _request(self, text: str, voice: str) -> tuple[bytes, str]:
+        vcfg = gemini_voice_config(voice or CONFIG["voice"]["gemini"]["voice"])
         s, k = self._ledger()
         order = [m for m in GEMINI_MODELS if m[0] not in k["missing"]]
         if self.prefer:
@@ -449,12 +531,13 @@ class Gemini:
             k["used"][model] = k["used"].get(model, 0) + 1  # counted before sending
             k["last"][model] = time.time()
             self._save(s)
+            # The text is read verbatim (a "Say calmly:" prefix would be spoken): delivery goes in speech_metadata.
+            part = {"text": text, **({"speech_metadata": {"style": self.style}} if self.style else {})}
             body = {
-                # Plain text only: these models read a style prefix ("Say calmly: ...") aloud.
-                "contents": [{"parts": [{"text": text}]}],
+                "contents": [{"parts": [part]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
-                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice or CONFIG["voice"]["gemini"]["voice"]}}},
+                    "speechConfig": {"voiceConfig": vcfg},
                 },
             }
             status, res = http("POST", f"{GEMINI_API}/models/{model}:generateContent", {"x-goog-api-key": self.key or ""}, body)
@@ -472,10 +555,11 @@ class Gemini:
                 continue
             if status != 200 or not isinstance(res, dict):
                 raise Unavailable(f"Gemini request failed on {model} (HTTP {status})")
-            part = res["candidates"][0]["content"]["parts"][0]["inlineData"]
-            data, mime = base64.b64decode(part["data"]), part["mimeType"]
-            if mime != "audio/wav":  # raw PCM, e.g. audio/L16;codec=pcm;rate=24000
-                data = pcm_to_wav(data, int(re.search(r"rate=(\d+)", mime).group(1)))
+            part = res["candidates"][0]["content"]["parts"][0]
+            data, mime = base64.b64decode(part["inlineData"]["data"]), part["inlineData"].get("mimeType", "")
+            if data[:4] != b"RIFF":  # 3.8 returns a whole WAV by default; older replies were raw PCM (audio/L16;rate=24000)
+                rate = re.search(r"rate=(\d+)", mime)
+                data = pcm_to_wav(data, int(rate.group(1)) if rate else 24000)
             _, k = self._ledger()
             print(f"  1 Gemini request on {model} ({rpd - k['used'][model]} left today on it)")
             return data, model
@@ -520,15 +604,16 @@ class OSVoice:
         out = subprocess.run([exe, "--voices"], capture_output=True, text=True).stdout if exe else ""
         return [(r.split()[4], r.split()[1]) for r in out.splitlines()[1:] if len(r.split()) > 4]
 
-    def available(self) -> str | None:
+    def binary(self) -> str | None:
         sysname = platform.system()
         if sysname == "Darwin" and shutil.which("say"):
-            return None
+            return "say"
         if sysname == "Windows" and shutil.which("powershell"):
-            return None
-        if shutil.which("espeak-ng") or shutil.which("espeak"):
-            return None
-        return "no system voice found (macOS say, Windows SAPI, or espeak-ng)"
+            return "powershell (SAPI)"
+        return next((b for b in ("espeak-ng", "espeak") if shutil.which(b)), None)
+
+    def available(self) -> str | None:
+        return None if self.binary() else "no system voice found (macOS say, Windows SAPI, or espeak-ng)"
 
     def requests_needed(self, texts: list[str]) -> int:
         return 0
@@ -585,6 +670,23 @@ def pick(name: str | None) -> object:
 # ---------- commands ----------
 
 
+def probe() -> dict:
+    """What works right now, as booleans and names. Never a key, never a request off this machine."""
+    vs, gm, el, osv = VoiceStudio(), Gemini(), ElevenLabs(), OSVoice()
+    ready = {"voicestudio": vs.available() is None, "gemini": gm.available() is None, "os": osv.available() is None}
+    setting = settings().get("voice_provider", "auto")
+    return {
+        "setting": setting,
+        "auto": next((n for n in CONFIG["voice"]["auto_order"] if ready.get(n)), "none"),
+        "voicestudio": {"ready": ready["voicestudio"], "url": vs.base if is_local_url(vs.base) else "not local"},
+        "gemini": {"key": bool(gm.key), "ready": ready["gemini"], "requests_left_today": gm.left() if gm.key else 0,
+                   "models": [m for m, _, _ in GEMINI_MODELS]},
+        "elevenlabs": {"key": bool(el.headers), "paid": True, "auto": False, "needs": "the user's OK in chat, then --yes"},
+        "os": {"ready": ready["os"], "binary": osv.binary()},
+    }
+
+
+
 def load_script(p: Path) -> tuple[dict, Path]:
     sc = json.loads(p.read_text())
     out = p.with_name(p.stem + "-vo")
@@ -613,14 +715,32 @@ def paid_gate(p, texts: list[str], yes: bool) -> None:
                  "Ask the user, then run again with --yes.")
 
 
-def speak(path: Path, provider: str | None, only: int | None, yes: bool = False) -> None:
+def configure(p, style: str, model: str | None) -> None:
+    """Hand --style and --model to the provider that understands them."""
+    if style and not isinstance(p, Gemini):
+        print(f"  note: --style is a Gemini option; {p.name} ignores it")
+    if isinstance(p, Gemini):
+        p.style = style
+        if model:
+            if model not in [m for m, _, _ in GEMINI_MODELS]:
+                sys.exit(f"unknown Gemini model {model}; config.json lists: {', '.join(m for m, _, _ in GEMINI_MODELS)}")
+            p.prefer = model
+    elif isinstance(p, ElevenLabs) and model:
+        p.model = model
+
+
+def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
+          voice: str | None = None, style: str | None = None, model: str | None = None) -> None:
     sc, out = load_script(path)
     texts = [ln["text"] for ln in sc["lines"]]
-    voice = sc.get("voice", "")
+    voice = sc.get("voice", "") if voice is None else voice
+    style = sc.get("style", "") if style is None else style
+    model = model or sc.get("model")
     p = pick(provider or sc.get("provider"))
     meta_p = out / "meta.json"
     meta = json.loads(meta_p.read_text()) if meta_p.exists() else {"lines": []}
-    same = meta.get("voice") == voice and meta.get("provider") == p.name
+    same = (meta.get("voice") == voice and meta.get("provider") == p.name and meta.get("style", "") == style
+            and (not model or meta.get("model") == model))
     cached = {i for i, t in enumerate(texts)
               if same and i < len(meta["lines"]) and meta["lines"][i] == t and (out / f"{i:02d}.wav").exists()}
     todo = [only] if only is not None else [i for i in range(len(texts)) if i not in cached]
@@ -630,6 +750,7 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False)
         return
     if isinstance(p, Gemini):
         p.prefer = meta.get("model")
+    configure(p, style, model)
     # Consecutive runs of lines to voice; each run goes as few requests as its provider's size limit allows.
     runs, cur = [], []
     for i in todo:
@@ -655,42 +776,67 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False)
         for w in warns:
             print("  WARNING " + w)
     words.update(WORDS)
-    meta.update(voice=voice, provider=p.name, model=model, lines=texts, words={str(k): v for k, v in sorted(words.items())})
+    meta.update(voice=voice, style=style, provider=p.name, model=model, lines=texts, words={str(k): v for k, v in sorted(words.items())})
     meta_p.write_text(json.dumps(meta, indent=1))
     report(sc, out)
 
 
+def take_opt(args: list[str], name: str) -> str | None:
+    if name not in args:
+        return None
+    i = args.index(name)
+    if i + 1 >= len(args):
+        sys.exit(f"{name} needs a value")
+    val = args[i + 1]
+    del args[i : i + 2]
+    return val
+
+
+def list_voices(p) -> None:
+    if p.name == "gemini":
+        print("Gemini 3.8 TTS prebuilt voices (--voice NAME; add --style \"<delivery direction>\"):")
+        for name, (tag, role) in GEMINI_VOICES.items():
+            print(f"  {name:14s} {tag:14s} {role}")
+        print("Any other id (Extended Voice Library, custom voice_... / voicekey_...) is sent as voiceConfig.voice.")
+        return
+    if p.name == "elevenlabs":
+        print("ElevenLabs archetypes (--voice ARCHETYPE or any raw voice id; paid, needs the user's OK and --yes):")
+        for key, (vid, label, tag, role) in ELEVEN_VOICES.items():
+            print(f"  {key:20s} {label:9s} {tag:18s} {role}  ({vid})")
+        print(f"Models (--model): {', '.join(CONFIG['voice']['elevenlabs']['models'])}; default {CONFIG['voice']['elevenlabs']['model']}")
+        if not p.headers:
+            print("No ELEVENLABS_API_KEY: the account's own voices are not listed.")
+            return
+        print("This account's voices:")
+    why = p.available()
+    if why:
+        sys.exit(f"{p.name}: {why}")
+    for vid, name in p.voices():
+        print(f"  {vid:28s} {name}")
+
+
 def main() -> None:
     args = sys.argv[1:]
-    provider = None
-    if "--provider" in args:
-        i = args.index("--provider")
-        provider = args[i + 1]
-        del args[i : i + 2]
-    voice = None
-    if "--voice" in args:
-        i = args.index("--voice")
-        voice = args[i + 1]
-        del args[i : i + 2]
+    provider = take_opt(args, "--provider")
+    voice = take_opt(args, "--voice")
+    style = take_opt(args, "--style")
+    model = take_opt(args, "--model")
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
+    if "--probe" in args or args[:1] == ["probe"]:
+        print(json.dumps(probe()))
+        return
+    if "--list-voices" in args:
+        args = ["voices"]
     cmd = args[0] if args else "status"
     if cmd == "voices":
-        p = PROVIDERS[provider]() if provider else pick(None)
-        if p.name == "gemini":
-            print("Gemini TTS voices are named prebuilt voices (for example Fola); the list is on the speech-generation "
-                  "page of the Gemini API docs. Set one with \"voice\" in the script, or --voice.")
-            return
-        why = p.available()
-        if why:
-            sys.exit(f"{p.name}: {why}")
-        for vid, name in p.voices():
-            print(f"  {vid:28s} {name}")
+        list_voices(PROVIDERS[provider]() if provider else pick(None))
         return
     if cmd == "try":
         p = pick(provider)
         text = args[1] if len(args) > 1 else "This is how this voice sounds in your demo video."
         v = voice if voice is not None else CONFIG["voice"].get(p.name, {}).get("voice", "")
+        configure(p, style or "", model)
         if p.budgeted and p.left() < 1:
             sys.exit(f"no Gemini budget left today; resets in {until_reset()}")
         paid_gate(p, [text], yes)
@@ -734,9 +880,9 @@ def main() -> None:
             print()
             Gemini().status()
     elif cmd == "speak":
-        speak(Path(args[1]), provider, None, yes)
+        speak(Path(args[1]), provider, None, yes, voice, style, model)
     elif cmd == "redo":
-        speak(Path(args[1]), provider, int(args[2]), yes)
+        speak(Path(args[1]), provider, int(args[2]), yes, voice, style, model)
     elif cmd == "split":
         sc, out = load_script(Path(args[1]))
         warns = split_by_pauses(Path(args[2]), [ln["text"] for ln in sc["lines"]], out)

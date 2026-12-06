@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- README banner (1280x640), rendered with Pitch's own renderer: python3 tools/build_banner.py
+     Motif: a camera viewfinder and an editor timeline (frame ticks, a playhead, a geometric waveform). -->
+<html lang="en"><head><meta charset="utf-8"><style>
+  :root { --ink: #121417; --paper: #f2f0ea; --muted: #8d8b84; --line: #34373c; --faint: #24272b; --accent: #ff5a1f; }
+  html, body { margin: 0; background: var(--ink); overflow: hidden; }
+  #stage { position: relative; width: 1280px; height: 640px; overflow: hidden; background: var(--ink); transform-origin: 0 0; }
+  .mono { font: 500 15px ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.08em; color: var(--muted); }
+  .corner { position: absolute; width: 26px; height: 26px; border: 0 solid var(--line); }
+  #c1 { left: 40px; top: 40px; border-left-width: 2px; border-top-width: 2px; }
+  #c2 { right: 40px; top: 40px; border-right-width: 2px; border-top-width: 2px; }
+  #c3 { left: 40px; bottom: 40px; border-left-width: 2px; border-bottom-width: 2px; }
+  #c4 { right: 40px; bottom: 40px; border-right-width: 2px; border-bottom-width: 2px; }
+  #tl { position: absolute; left: 96px; top: 58px; } #tr { position: absolute; right: 96px; top: 58px; }
+  #tr b { color: var(--paper); font-weight: 500; }
+  #rec { display: inline-block; width: 8px; height: 8px; background: var(--accent); margin-right: 10px; vertical-align: 1px; }
+  #mid { position: absolute; left: 0; right: 0; top: 118px; text-align: center; }
+  h1 { margin: 0; font: 800 172px/1 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -0.045em; color: var(--paper); }
+  h1 b { color: var(--accent); }
+  p { margin: 20px 0 0; font: 500 34px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -0.01em; color: var(--paper); }
+  #sub { margin-top: 20px; }
+  #sub span { color: var(--accent); }
+  #timeline { position: absolute; left: 96px; top: 452px; }
+</style></head><body>
+<div id="stage">
+  <div class="corner" id="c1"></div><div class="corner" id="c2"></div><div class="corner" id="c3"></div><div class="corner" id="c4"></div>
+  <div id="tl" class="mono"><span id="rec"></span>SHORT · TEASER · DEMO</div>
+  <div id="tr" class="mono">30 FPS · LOCAL&nbsp;&nbsp;/&nbsp;&nbsp;<b>v0.3.0</b></div>
+  <div id="mid">
+    <h1>pitch<b>.</b></h1>
+    <p>Real builds. Honest launch videos.</p>
+    <div id="sub" class="mono">from your repo&nbsp;&nbsp;<span>■</span>&nbsp;&nbsp;local-first&nbsp;&nbsp;<span>■</span>&nbsp;&nbsp;an agent skill</div>
+  </div>
+  <svg id="timeline" width="1088" height="130" viewBox="0 0 1088 130"></svg>
+</div>
+<script>
+  const st = document.getElementById("stage");
+  const fit = () => (st.style.transform = `scale(${innerWidth / 1280})`);
+  addEventListener("resize", fit); fit();
+
+  // Timeline: a waveform of rounded bars (a deterministic sum of sines, no randomness), a track with frame ticks,
+  // timecodes, and the playhead about 38% in. Played bars are brighter than the rest.
+  const W = 1088, head = Math.round(W * 0.38), mid = 40, bars = 136, bw = W / bars;
+  const C = { line: "#34373c", faint: "#2b2e33", played: "#6d6b66", paper: "#f2f0ea", muted: "#8d8b84", accent: "#ff5a1f" };
+  let svg = "";
+  for (let i = 0; i < bars; i++) {
+    const u = i / bars;
+    const env = 0.35 + 0.65 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.15)), 0.6);
+    const a = Math.abs(0.55 * Math.sin(u * 37.0) + 0.3 * Math.sin(u * 91.0 + 1.3) + 0.15 * Math.sin(u * 213.0 + 0.4));
+    const h = Math.max(3, Math.round(34 * env * (0.25 + 0.75 * a)));
+    const x = i * bw + bw * 0.2;
+    svg += `<rect x="${x.toFixed(1)}" y="${mid - h}" width="${(bw * 0.6).toFixed(1)}" height="${2 * h}" rx="1.5" fill="${x < head ? C.played : C.faint}"/>`;
+  }
+  const ty = 96; // the track
+  svg += `<line x1="0" y1="${ty}" x2="${W}" y2="${ty}" stroke="${C.line}" stroke-width="2"/>`;
+  svg += `<line x1="0" y1="${ty}" x2="${head}" y2="${ty}" stroke="${C.muted}" stroke-width="2"/>`;
+  for (let f = 0; f <= 120; f++) { // 4 s at 30 fps, a tick every frame group
+    const x = (f / 120) * W, big = f % 30 === 0, midTick = f % 10 === 0;
+    const h = big ? 12 : midTick ? 7 : 4;
+    svg += `<line x1="${x.toFixed(1)}" y1="${ty + 4}" x2="${x.toFixed(1)}" y2="${ty + 4 + h}" stroke="${big ? C.muted : C.line}" stroke-width="${big ? 1.5 : 1}"/>`;
+  }
+  const mono = 'font-family="ui-monospace, SF Mono, Menlo, Consolas, monospace" font-size="13" letter-spacing="1"';
+  svg += `<text x="0" y="${ty + 32}" ${mono} fill="${C.muted}">00:00:00:00</text>`;
+  svg += `<text x="${W}" y="${ty + 32}" ${mono} fill="${C.muted}" text-anchor="end">00:00:04:00</text>`;
+  // the playhead: a line through the waveform with a square head and its timecode
+  svg += `<line x1="${head}" y1="0" x2="${head}" y2="${ty + 16}" stroke="${C.accent}" stroke-width="2"/>`;
+  svg += `<rect x="${head - 6}" y="${ty - 6}" width="12" height="12" fill="${C.accent}"/>`;
+  svg += `<text x="${head + 12}" y="${ty + 32}" ${mono} fill="${C.paper}">00:00:01:16</text>`;
+  document.getElementById("timeline").innerHTML = svg;
+
+  window.__render = { width: 1280, height: 640, fps: 30, out: "banner.mp4" };
+  window.__duration = 1;
+  window.__ready = document.fonts.ready.then(() => true);
+  window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+</script>
+</body></html>

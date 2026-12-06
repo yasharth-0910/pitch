@@ -2,7 +2,7 @@
 
 For each video:
 1. Copy `$SK/template/` to `$OUT/work/<type>/`.
-2. Copy in fresh from the skill, every time: `$SK/runtime/node_modules/gsap/dist/gsap.min.js`, `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`), the captures (`shots/`), recordings (`.rec.js`), word timings (`-words.js`), local font files and the music.
+2. Copy in fresh from the skill, every time: `$SK/runtime/node_modules/gsap/dist/gsap.min.js`, `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`, `dither.js`, `wall.js`, `polarity.js`, `browser.js`; load them after `motion.js`), the captures (`shots/`), recordings (`.rec.js`), word timings (`-words.js`), the fonts (the project's own files, or `$SK/assets/fonts/` copied as `fonts/` with `<link rel="stylesheet" href="fonts/fonts.css">` in the head) and the music.
 3. Set `CONFIG` in `scene.js`:
    - size and fps from `config.json`;
    - `out: "../../<type>.mp4"`;
@@ -27,6 +27,10 @@ These are mechanics only; their look and motion come from the design.
 | `Motion.*` | the move catalog | `recipes/motion.md` |
 | `Terminal.mount` | plays back a terminal recording | `recipes/capture.md` |
 | `Captions.mount` | word-synced captions | `recipes/captions.md` |
+| `Dither.wipe` / `Dither.field` | seeded pixel-dither dissolves and an ambient floor/edge field on a canvas | top of `blocks/dither.js` |
+| `Wall.mount` | 3D perspective wall of real screenshots, drifting columns | top of `blocks/wall.js` |
+| `Polarity.mount` / `.counter` | crisp 3-color polarity flips; `01 / 03` counters with real labels | top of `blocks/polarity.js` |
+| `Browser.mount` | browser chrome, URL typing, cursor click on the real CTA with a ripple | top of `blocks/browser.js` |
 
 ## Craft
 
@@ -38,5 +42,6 @@ These are mechanics only; their look and motion come from the design.
 - **Transitions:** the old content goes out, then the new comes in. No muddy crossfades of two busy layouts.
 - **Masks contain their scene:** everything a mask (iris, mask wipe, shutter) reveals lives inside the masked element. Anything outside it (an SVG overlay, a canvas) starts after the reveal ends.
 - **Every frame is postable,** the poster above all.
+- **Seekable or it doesn't exist:** the blocks are pure functions of time; anything you add must be too (no `Math.random`, `setTimeout` or CSS animations).
 
 Preview by opening `scene.html` in a browser, or `scene.html?t=12.5` for one frame.

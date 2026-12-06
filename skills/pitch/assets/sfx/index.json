@@ -133,5 +133,35 @@
   "use": "downlifter (1.5 s): after the peak, into a calm scene",
   "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
   "seconds": 1.51
+ },
+ "key-mech": {
+  "use": "mechanical key tap, down and up: typing in a URL bar or terminal close-ups",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.17
+ },
+ "cursor-click": {
+  "use": "tiny crisp cursor click: a pointer clicking a CTA (pair with a ripple)",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.06
+ },
+ "dither-dissolve": {
+  "use": "pixel/dither dissolve crackle (0.8 s): dissolve wipes, pixel transitions",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.81
+ },
+ "swoosh-crisp": {
+  "use": "short bright swoosh (0.3 s): card flips, quick editorial slides",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.31
+ },
+ "polarity-snap": {
+  "use": "hard snap with a low thump: polarity/color flips, hard cuts",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.26
+ },
+ "ui-pop": {
+  "use": "round bubble pop: badges, counters, small UI items appearing",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.13
  }
 }

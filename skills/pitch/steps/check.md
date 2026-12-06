@@ -17,8 +17,16 @@ $E $SK/scripts/stills.cjs $OUT/work/<type>/scene.html $OUT/work/stills-<type> <t
 - anything visible before its time, such as stray dots, lines or cursors;
 - anything outside a mask while it opens.
 
-Then pass the 4-point gate at the top of `steps/render.md`. It's mandatory, even at effort `quick`.
+**Anti-slop audit:** run it once more with one settled time per scene, in order:
+
+```bash
+$E $SK/scripts/stills.cjs $OUT/work/<type>/scene.html $OUT/work/audit-<type> <scene1> <scene2> ... --audit
+```
+
+It flags `LOW CONTRAST`, `NEAR EMPTY`, `SAME LAYOUT` (as the scene before), `PURPLE GLOW` and `SAME PACING`. Then look at the sheet yourself for what numbers can't see: a generic template feel, the banlist in `steps/design.md`, copy from the banlist in `steps/plan.md`. Fix each flag, or write in the plan why it's intended.
+
+Then pass the gate at the top of `steps/render.md`. It's mandatory, even at effort `quick`.
 
 **Rhythm:** stills can't show it. Partial-render the peak and the transitions (`render.cjs <scene.html> --from A --to B`) and watch them.
 
-**At effort `max`,** do a second pass: name the 3 weakest moments in the plan and fix them.
+**At effort `max`,** do two critique passes after the gate: each one names the 3 weakest frames in the plan (what's wrong, what changes), fixes them, and re-runs `stills.cjs`.

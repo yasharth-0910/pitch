@@ -1,227 +1,142 @@
-# pitch.
+<p align="center"><img src="assets/banner.png" alt="pitch. Real builds. Honest launch videos." width="100%"></p>
 
-**Real builds. Honest launch videos.**
+Pitch is an agent skill that turns the project in your current folder into launch videos made from the real product: a vertical Short, a landscape teaser and a voiced demo. Your agent reads the repo, runs it, records what it really does, and designs a look and an original soundtrack for it, all on your machine.
 
-Showcase: https://pitch.yasharth.xyz/
+**[Showcase](https://pitch.yasharth.xyz)** · **[Teaser on YouTube](https://youtu.be/pjcnLHDpWe4)** · **[YouTube Short](https://youtube.com/shorts/zmVvofmRxwc)**
 
 https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
-Pitch is an agent skill that makes launch videos from your actual project. Your coding agent reads the repo, runs the thing, records what it really does, and turns that into a vertical Short, a landscape teaser or a voiced walkthrough. Each video gets a look designed from the project itself, and a soundtrack written for it.
-
-The teaser above is Pitch's own three test runs (2048, pyfiglet and Rich), cut together with Pitch's scripts and motion blocks.
-
-> **v0.2.** Tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a Python library (Rich). Codex and other agents read the same skill files but haven't been tested yet.
-
-## What it makes
-
-| Video | Size | Length | For |
-|---|---|---|---|
-| Short | 1080x1920 | about 20 s (60 max) | YouTube Shorts, Reels, TikTok |
-| Teaser | 1920x1080 | about 30 s (60 max) | a README, a website hero, a launch post |
-| Demo | 1920x1080 | 1 to 5 min, voiced | YouTube, a landing page, a portfolio |
-
-Each one comes with a poster frame (frame 0, which feeds show first), subtitles, and a text file with a title, description, chapters and tags; the teaser and demo also get 1280x720 thumbnails. Everything goes into `demo-output/` in your project; add that folder to your `.gitignore` if you don't want it committed.
+> **v0.3.** The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich). The v0.3 additions (`--ref`, archetypes, the new blocks, 16 music genres, Gemini 3.8 voices) are covered by the offline tests, not yet by a full end-to-end run. Codex and other agents read the same files but are untested.
 
 ## Install
 
-You need **ffmpeg**, **Node.js 20+** and **Python 3.10+**. [uv](https://docs.astral.sh/uv/) is optional but recommended: the composer and beat detection need numpy, and uv fetches it without touching your project.
+Needs **ffmpeg**, **Node.js 20+** and **Python 3.10+**. [uv](https://docs.astral.sh/uv/) is recommended (the composer and beat detection fetch numpy through it without touching your project).
 
-| OS | ffmpeg | Node |
-|---|---|---|
-| macOS | `brew install ffmpeg` | `brew install node` |
-| Windows | `winget install Gyan.FFmpeg` | `winget install OpenJS.NodeJS.LTS` |
-| Linux | `sudo apt install ffmpeg` | your package manager, or nodejs.org |
-
-Then add the skills. There are four: `pitch` itself and three shortcuts that call it.
-
-**Claude Code**
+```bash
+npx skills add yasharth-0910/pitch          # Cursor, Gemini CLI, opencode, Copilot, any Agent Skills reader
 ```
-/plugin marketplace add yasharth-0910/pitch
+
+```
+/plugin marketplace add yasharth-0910/pitch  # Claude Code
 /plugin install pitch@pitch
 ```
 
-**Codex**
 ```bash
-codex plugin marketplace add yasharth-0910/pitch
-codex plugin add pitch@pitch
+codex plugin marketplace add yasharth-0910/pitch && codex plugin add pitch@pitch   # Codex
 ```
 
-**Other agents that read Agent Skills** (Cursor, Gemini CLI, Antigravity, opencode, Copilot)
-```bash
-npx skills add yasharth-0910/pitch
-```
+Works live on web apps, static sites, CLIs and TUIs, libraries, local APIs and page-driven web games; for desktop, mobile, engines and hardware it uses your own recordings or screenshots.
 
-**By hand** (Claude Code's folder shown)
-```bash
-git clone https://github.com/yasharth-0910/pitch
-cp -r pitch/skills/* ~/.claude/skills/
-```
+The first time you ask for a video, your agent runs `setup.py` and offers to install the renderer (Electron + GSAP, about 100 MB, into the skill folder only).
 
-## Setup
-
-Run these once, from the installed `pitch` folder (for example `~/.claude/skills/pitch`):
-
-```bash
-python3 scripts/setup.py              # checks your tools, changes nothing
-python3 scripts/setup.py --install    # downloads the renderer (bundled headless browser via Electron + GSAP, ~100 MB) into the skill folder
-python3 scripts/setup.py --test       # renders a 2 second test video
-```
-
-If you skip this, your agent offers to do it the first time you ask for a video.
-
-## Make a video
-
-Open your project in your agent and ask in plain words:
-
-```
-make a short of this project
-make a teaser with music/track.mp3, no voice
-make a 2 minute demo of the new export feature, calm
-```
-
-Or use a shortcut:
+## Use it
 
 | Command | Makes |
 |---|---|
-| `/pitch` | whatever you describe (by default a Short and a demo) |
-| `/reel-short` | a Short with bold motion |
-| `/reel-hype` | a Short and a teaser with wild motion (say "insane" to go further) |
+| `/pitch` | whatever you describe (default: a Short and a demo) |
+| `/reel-short` | a 20 s vertical Short |
+| `/reel-hype` | a Short and a teaser with wild motion |
 | `/reel-demo` | a calm, voiced walkthrough with chapters |
 
-Two dials work with any of them, also in plain words:
+Plain English works, no flags needed. Pitch maps the vibe to a look, music, voice and pacing, then shows a 5-line plan card before it builds:
 
-- **motion:** `calm`, `bold` (default), `wild`, `insane`. How much things move, from slow push-ins to type slamming on every beat. Even at `insane` a video sticks to two or three kinds of move, so it reads as one piece.
-- **effort:** `quick`, `standard` (default), `max`. How much work goes in, from one fast Short to all three videos with two design directions compared.
-
-So `/reel-hype quick` or `/pitch max with music/track.mp3` both work. Neither dial changes the look; that always comes from your project. Flashes stay at 3 a second or fewer, for viewers sensitive to flashing light.
-
-## How it works
-
-Pitch works through nine steps, each a short file in `skills/pitch/steps/` that the agent reads when it gets there:
-
-1. **read** the code, README, docs, roadmap and git history, and write down what the project is, who it's for and where it's going;
-2. **capture** the running build: screenshots of each flow of a web app on localhost, real commands in a real terminal for a CLI, small real examples for a library;
-3. **plan** the story, hooks and shot list;
-4. **design** a look from the project's own brand and subject;
-5. **build** the scenes as web pages driven by a GSAP timeline;
-6. **check** contact sheets of every scene and transition before rendering;
-7. **render** frame by frame, seeking the timeline and piping frames straight into ffmpeg;
-8. **voice** and mix, if the video has a voice;
-9. **deliver** the videos, thumbnails, subtitles and descriptions.
-
-A Short plus a 90 second demo takes roughly 30 to 60 minutes of agent time. Rendering itself runs at about 3 to 4 times the video's length at 30 fps, since every frame waits for the page to finish painting.
-
-## Sound and captions
-
-**Music.** Bring your own track and Pitch finds its tempo and drop so cuts land on the beat (you're responsible for its license). Or let it compose one: `compose.py` writes and synthesizes an original piece in one of eight styles (house, synthwave, lofi, cinematic, hype, chiptune, calm, bright), cut to the video's exact length with the drop where the edit needs it. It never downloads music.
-
-**Sound effects.** 27 short sounds ship with the skill (clicks, pops, whooshes, hits, risers), 19 from Kenney's CC0 packs and 8 synthesized, about 220 KB in all.
-
-**Captions.** Words are timed from the voice when the provider returns word timings (VoiceStudio, ElevenLabs), spread over the clip's real length when it doesn't (Gemini, system voice), and put on the beat when there's no voice at all. Four styles: `karaoke`, `pop`, `highlight` and `one` word at a time.
-
-**Voices.**
-
-| Provider | Cost | Where the script goes | Setup |
-|---|---|---|---|
-| `voicestudio` | free | stays local | Run the [VoiceStudio](https://github.com/debpalash/VoiceStudio) app. Exact word timing. Its default model is non-commercial (CC-BY-NC), so pick a commercial engine in its Model Manager for commercial videos. |
-| `gemini` | free tier | Google's Gemini API | Set `GEMINI_API_KEY`. About 1 request per video, paced for the free tier's limits, with fallback across TTS models. |
-| `elevenlabs` | paid | ElevenLabs' API | Set `ELEVENLABS_API_KEY`. Never picked on its own; shows the character count and waits for your yes. |
-| `os` | free | stays local | Built in: macOS `say`, Windows SAPI, Linux `espeak-ng`. |
-| `none` | | | No voice; captions carry it. |
-
-On `auto` (the default) it takes VoiceStudio if it's running, then Gemini if a key is set, then the system voice, and asks you once before settling for the system voice. Keys go in your shell environment or in the skill folder's `.env` (copy `.env.example`), never in your project, and it never asks you to paste one into chat.
-
-```bash
-python3 scripts/voice.py status                                   # what's ready, and Gemini requests left today
-python3 scripts/voice.py voices --provider os                     # the voices a provider has
-python3 scripts/voice.py try "Ship it today." --provider os --voice Daniel   # one sample in demo-output/voice-tries/
-python3 scripts/setup.py --voice voicestudio                      # remember a provider
+```
+make a sick fast video for this
+an Apple-clean demo of the export feature, no hype
+chill founder walkthrough, calmer voice, use my track music/x.mp3
+make it look like ./demo-output/ref.mp4
 ```
 
-Only clone a voice that's yours or that you have permission to use. When a video uses an AI voice, its description says so.
+- **Effort:** `quick` (one Short, one proven look), `standard` (default: brand-matched look, voice and music paired, full checks), `max` (two directions compared, a signature motif throughout, beat-locked cuts, two critique passes).
+- **Motion:** `calm`, `bold` (default), `wild`, `insane`.
+- **Reference (`--ref`):** a local video, screenshots, or a link (only with your OK) as look and pacing inspiration. Pitch keeps frames and numbers only, never text from the source. Put outside recordings inside the project folder first (for example `demo-output/`), since paths must stay inside the project.
+- **Edits after a render:** "swap the song", "scene 3 is too slow", "calmer voice", "fix the typo", "now a 9:16 Short", "a README GIF". Pitch reruns only the stage that changed.
 
-## What works today
+Everything lands in `demo-output/`: the videos, a poster frame, thumbnails, subtitles, and a text file with title, description, chapters and tags.
 
-| Project | Support |
-|---|---|
-| Web apps, static sites, docs | full: runs it on localhost and captures each flow |
-| CLIs and TUIs | full: records real commands, with colors and progress bars |
-| Libraries and SDKs | full: runs small real examples |
-| Local APIs | full: real requests and responses |
-| Web games driven by the page | full: scripted, seeded play |
-| Desktop, mobile, canvas games, game engines, hardware | uses screenshots and recordings already in your repo, or asks you for a recording with an exact shot list |
+## What's inside
 
-## What leaves your machine
+**Voices**
 
-| What | When | Where |
+| Provider | Models and voices | Cost, where the script goes |
 |---|---|---|
-| the voice script | only with the `gemini` voice | Google's Gemini API |
-| the voice script | only with `elevenlabs`, after you confirm | ElevenLabs' API |
-| npm packages (Electron, GSAP) | once, during `setup.py --install` | the npm registry |
+| VoiceStudio | any local voice, exact word timing | free, stays local (default model is non-commercial) |
+| Gemini 3.8 TTS | `gemini-3.8-flash-tts` → `gemini-3.8-flash-lite-tts`; 30 studio voices, Extended Voice Library and custom ids; `--style` delivery direction (never read aloud) | free tier, about 1 request a video; Google's API |
+| ElevenLabs | `eleven_multilingual_v2` (steady), `eleven_v4` (expressive); 10 curated archetypes or any voice id | paid; never picked on its own, waits for your yes (`--yes`) |
+| System voice | macOS `say`, Windows SAPI, Linux `espeak-ng` | free, stays local |
+| `none` | captions carry the message | |
 
-Nothing else. No telemetry, analytics or crash reports. Your code, screenshots, terminal output and videos stay on your machine, and with `voicestudio` or `os` nothing leaves it at all after setup.
+`voice.py --probe` reports what works right now (booleans only, never a key). Each video picks a voice and style for its look instead of reusing a default.
 
-A few more things it holds to:
+**Music and sound**
 
-- It reads your project's own rules (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING`) and follows them. It skips `.env*` files, credentials, private data and build output.
-- Screenshots come only from localhost or local files, each in a fresh in-memory browser session. Every page and terminal recording is scanned for keys, tokens, passwords, emails and phone numbers first, and a match skips the capture without printing the value.
-- It runs only your project's own commands, refuses anything that deletes, deploys, publishes, pushes, installs or uses `sudo` unless you agree, and never commits, uploads or posts anything.
-- Keys are read from your environment or the skill's `.env` only, never printed, logged or written into your project. The free-tier counter stores a short hash of the key, not the key.
-- On Gemini's free tier Google may use submitted text to improve its products, so keep confidential lines out of a script you voice with Gemini.
+| | |
+|---|---|
+| Genres (16) | house, synthwave, lofi, cinematic, hype, chiptune, calm, bright, uk-garage, dnb, minimal-tech, indie-electro, jazz-hop, phonk, ambient-pulse, breakbeat |
+| Variation | `--seed` picks the melody, `--variant` the groove, bassline, lead and arc; same arguments, byte-identical file |
+| Your track | tempo, beats and drop detected so cuts land on the beat |
+| Sound effects | 33 CC0 sounds (19 from Kenney, 14 synthesized), about 190 KB |
 
-## Running the scripts yourself
+**Visual craft**
 
-Every script works without an agent and explains its options at the top of the file. `$SK` is the skill folder and `$E` is the Electron path from `setup.py --electron`.
+| | |
+|---|---|
+| Archetypes (6) | `hardware-clean`, `swiss-editorial`, `terminal-noir`, `kinetic-mono`, `brutalist-pixel`, `arcade-punch`: strict 3-color palettes, font stacks, motifs, pacing, music and voice defaults. Picked from your project's domain and brand, never a default |
+| Blocks | a 3D screenshot wall, polarity-flip cards and `01 / 03` counters, browser chrome with URL typing and a CTA click, pixel-dither wipes (pixel looks only), plus motion, terminal playback, captions and clip playback. One or two per video, all seekable and frame-exact |
+| Anti-slop | banned copy ("supercharge", "seamless", "all-in-one"...), banned looks (purple glow cards, flat screenshots on black, uniform pacing, repeated layouts), and a stills audit before every render |
+| Fonts | Space Grotesk, JetBrains Mono, Silkscreen, Instrument Serif bundled (OFL, 128 KB), so offline renders never fall back |
+| Gate | legibility, alignment, real proof, distinct ending, anti-slop audit, no font fallback |
+
+**Local-first guarantees**
+
+| What leaves your machine | When |
+|---|---|
+| the voice script | only with Gemini, or ElevenLabs after you confirm |
+| npm packages (Electron, GSAP, pinned) | once, during setup |
+| a reference link's frames | only with `--allow-remote`, through `yt-dlp` you installed yourself (90 s / 50 MB cap) or a sandboxed screenshot |
+
+Nothing else: no telemetry. It skips `.env*` files and credentials, captures only localhost or local files in a sandboxed, in-memory browser, scans every capture for keys, tokens, emails and phone numbers, strips secrets from recorded commands, keeps paths inside the project (symlinks included), never follows redirects with an API key, and never commits, pushes or posts.
+
+## Run the scripts yourself
+
+`$SK` is the skill folder; `$E` is the Electron path from `setup.py --electron`. Each script documents its options at the top.
 
 | Command | Does |
 |---|---|
-| `python3 $SK/scripts/setup.py [--install] [--test] [--voice NAME] [--electron]` | check tools, install the renderer, test render, remember a voice |
-| `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app, with click and type steps |
-| `python3 $SK/scripts/term.py session.json` | record real terminal commands (risky ones refused, output scanned) |
-| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8` | a contact sheet at those times, with the Shorts safe zone drawn on |
-| `$E $SK/scripts/render.cjs scene.html [--from S --to S]` | render a scene page to mp4 |
-| `$E $SK/scripts/render.cjs thumb.html --still 0 --out thumb.jpg` | one frame as an image, plus a 168 px preview |
-| `uv run --no-project --with numpy python $SK/scripts/compose.py --genre hype --seconds 22 --drop-at 3.4` | compose a soundtrack (`--list` for the styles, `--seed` for another take) |
-| `uv run --no-project --with numpy python $SK/scripts/beatgrid.py track.mp3 [--envelope env.js]` | tempo, beats and drop of a track, and its energy per frame |
-| `python3 $SK/scripts/captions.py work/short.json [--bpm N]` | word timings for captions |
-| `python3 $SK/scripts/voice.py status \| voices \| try \| speak \| redo \| split \| note \| models` | voice-over |
-| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--target youtube\|social]` | voice over music, mixed to the platform's loudness |
-| `python3 $SK/scripts/subtitles.py work/short.json` | SRT subtitles from the voice script |
+| `python3 $SK/scripts/setup.py [--install] [--test]` | check tools, install the renderer, test render |
+| `python3 $SK/scripts/ref.py <file \| folder \| URL> [--allow-remote]` | reference contact sheet and style numbers |
+| `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app |
+| `python3 $SK/scripts/term.py session.json` | record real terminal commands |
+| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop audit |
+| `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only]` | render to mp4, or rebuild only its audio |
+| `uv run --no-project --with numpy python $SK/scripts/compose.py --genre phonk --seconds 22 --seed 4` | compose a soundtrack (`--list`) |
+| `python3 $SK/scripts/voice.py --probe \| --list-voices \| try \| speak` | voice-over |
+| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4` | voice over music, loudness-matched |
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `runtime not installed` | `python3 scripts/setup.py --install` |
-| a screenshot was "skipped" | the page showed something that looks like a key, token, email or phone number; use demo data, or allow the pattern for that shot once you've confirmed it's fake |
-| "not local" when capturing | only localhost and local files are captured; list your own staging host in `"allow_hosts"` in `shots.json` and pass `--allow-remote` if you mean it |
-| the voice sounds robotic | that's the system voice; start VoiceStudio or set a Gemini key, then `voice.py try` a few voices |
-| `no Gemini budget left today` | the free tier resets at midnight Pacific; use VoiceStudio or the system voice meanwhile |
-| the first music run is slow | uv is fetching numpy, once |
-| "music too loud" or "too quiet" on a line | change `duck_db` in `config.json` and run `mix.py` again |
-
-## Next
-
-- Square social cuts, release-notes videos from a changelog, hero loops, README GIFs, more local voices (Kokoro, Piper).
-- Live recording of desktop apps, mobile simulators and games.
-- Game engines (Godot, Unity, Unreal), longer tutorials, Windows and Linux fully tested.
+| `runtime not installed` | `python3 $SK/scripts/setup.py --install` |
+| a screenshot was "skipped" | the page showed something like a key or an email: use demo data |
+| `FONT FALLBACK` | ship the font file next to the scene (`@font-face`) or change the stack |
+| `--ref` refused a file | it's outside the project: copy it into `demo-output/` |
+| `yt-dlp is not installed` | pass a local screen recording or screenshots, or install yt-dlp yourself |
+| no Gemini budget left | the free tier resets at midnight Pacific |
 
 ## Development
 
 ```bash
 git clone https://github.com/yasharth-0910/pitch && cd pitch
 python3 skills/pitch/scripts/setup.py --install
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v       # offline; cloud voices faked locally
+python3 tools/build_banner.py                  # re-render assets/banner.png
 ```
 
-The tests run offline. Cloud voices are faked by a local server, so no keys or quota are used; browser tests are skipped without the renderer and the music tests without uv.
-
-- `skills/pitch/`: the skill. `SKILL.md` routes to `steps/` (one file per step) and `recipes/` (motion, music, captions, thumbnails and more); `scripts/`, `blocks/` (motion, captions, terminal, clip playback), `template/` and `assets/sfx/` are what it builds with.
-- `skills/reel-*`: the shortcuts.
-- `tools/build_sfx.py`: rebuilds the sound set from a local Kenney download.
+`skills/pitch/SKILL.md` routes to `steps/` (one file per stage, plus `revise.md`) and `recipes/`; `scripts/`, `blocks/`, `template/` and `assets/sfx/` are what it builds with. `skills/reel-*` are the shortcuts.
 
 ## Credits and license
 
-Some early ideas came from [/brag](https://github.com/latent-spaces/brag) by latent-spaces (MIT). Animation by [GSAP](https://gsap.com), rendering with [Electron](https://www.electronjs.org) and [FFmpeg](https://ffmpeg.org). Sound effects from [Kenney](https://kenney.nl) (CC0). Optional voices: [VoiceStudio](https://github.com/debpalash/VoiceStudio), Gemini, ElevenLabs. The teaser shows Pitch's test videos of [2048](https://github.com/gabrielecirulli/2048) (Gabriele Cirulli), [pyfiglet](https://github.com/pwaller/pyfiglet) and [Rich](https://github.com/Textualize/rich) (Will McGugan), all MIT.
+Early ideas from [/brag](https://github.com/latent-spaces/brag) by latent-spaces (MIT). Fonts: [Space Grotesk](https://github.com/floriankarsten/space-grotesk), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Silkscreen](https://github.com/googlefonts/silkscreen), [Instrument Serif](https://github.com/Instrument/instrument-serif), all SIL OFL 1.1. Animation by [GSAP](https://gsap.com), rendering with [Electron](https://www.electronjs.org) and [FFmpeg](https://ffmpeg.org). Sound effects from [Kenney](https://kenney.nl) (CC0). Optional voices: [VoiceStudio](https://github.com/debpalash/VoiceStudio), Gemini, ElevenLabs. The teaser shows Pitch's test videos of [2048](https://github.com/gabrielecirulli/2048), [pyfiglet](https://github.com/pwaller/pyfiglet) and [Rich](https://github.com/Textualize/rich), all MIT.
 
 MIT. See [LICENSE](LICENSE).

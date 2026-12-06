@@ -1,13 +1,17 @@
 """Compose an original soundtrack for one video: no samples, no license, nothing for Content ID to claim.
 
 Usage: uv run --no-project --with numpy python compose.py --genre G --seconds S [--drop-at S] [--bpm N]
-                                                         [--key A] [--minor|--major] [--seed N] [--out music.wav]
+                                                         [--key A] [--minor|--major] [--seed N] [--variant N]
+                                                         [--out music.wav]
        ... compose.py --list
-Genres: house, synthwave, lofi, cinematic, hype, chiptune, calm, bright (see --list for what each is for).
+Genres: house, synthwave, lofi, cinematic, hype, chiptune, calm, bright, uk-garage, dnb, minimal-tech,
+indie-electro, jazz-hop, phonk, ambient-pulse, breakbeat (see --list for what each is for).
 The piece is arranged for the video: an intro, a build with a riser, the drop on a bar line at (or just after)
 --drop-at, the main section with a variation, and an ending that resolves on the last bar.
 Writes <out> (48 kHz stereo WAV) and <out stem>.cues.json: bpm, beat length, bar times, the drop, sections.
-The same --seed gives the same piece; change it for a different melody and groove. No network.
+The same arguments give a byte-identical file. --seed picks the progression and melody; --variant (default: from
+the seed) picks the arrangement: drum groove, bassline, lead sound and arc (straight, a breakdown before the end, or a
+lift an octave up in the second half). The picks are written to cues.json ("variation"). No network.
 """
 
 from __future__ import annotations
@@ -21,20 +25,74 @@ import numpy as np
 
 SR = 48000
 
-GENRES = {
-    "house":     dict(bpm=124, minor=True, use="four-on-the-floor, pumping, confident: launches, product reveals, Shorts"),
-    "synthwave": dict(bpm=100, minor=True, use="neon retro, driving bass, big snare: dev tools, games, night-mode products"),
-    "lofi":      dict(bpm=84, minor=False, use="warm, dusty, swung: personal projects, writing tools, calm demos"),
-    "cinematic": dict(bpm=90, minor=True, use="drums and strings, epic swell: big claims, teasers, trailers"),
-    "hype":      dict(bpm=140, minor=True, use="half-time 808s, hi-hat rolls, a warm synth lead, hard drop: wild and insane edits"),
-    "chiptune":  dict(bpm=150, minor=False, use="8-bit squares and arps, playful: games, retro, fun tools"),
-    "calm":      dict(bpm=80, minor=False, use="soft pads, gentle plucks, no hard drums: under a voice-over, tutorials"),
-    "bright":    dict(bpm=116, minor=False, use="uplifting pop plucks and claps: consumer apps, friendly products"),
+GENRES = {  # lead: the lead sounds a variant picks from (the first is the classic one)
+    "house":     dict(bpm=124, minor=True, lead=["pluck", "keys", "bell"], use="four-on-the-floor, pumping, confident: launches, product reveals, Shorts"),
+    "synthwave": dict(bpm=100, minor=True, lead=["lead", "warm", "square"], use="neon retro, driving bass, big snare: dev tools, games, night-mode products"),
+    "lofi":      dict(bpm=84, minor=False, lead=["keys", "bell"], use="warm, dusty, swung: personal projects, writing tools, calm demos"),
+    "cinematic": dict(bpm=90, minor=True, lead=["bell", "warm"], use="drums and strings, epic swell: big claims, teasers, trailers"),
+    "hype":      dict(bpm=140, minor=True, lead=["warm", "lead"], use="half-time 808s, hi-hat rolls, a warm synth lead, hard drop: wild and insane edits"),
+    "chiptune":  dict(bpm=150, minor=False, lead=["square", "pluck"], use="8-bit squares and arps, playful: games, retro, fun tools"),
+    "calm":      dict(bpm=80, minor=False, lead=["pluck", "bell", "keys"], use="soft pads, gentle plucks, no hard drums: under a voice-over, tutorials"),
+    "bright":    dict(bpm=116, minor=False, lead=["pluck", "bell", "square"], use="uplifting pop plucks and claps: consumer apps, friendly products"),
+    # pattern genres: drums from DRUMS[kind], bass from BASS[genre]; sw16 shuffles odd 16ths, sw8 swings off-beat 8ths
+    "uk-garage":     dict(bpm=132, minor=True, kind="twostep", sw16=0.33, lead=["keys", "pluck", "bell"], use="2-step shuffle, skippy kicks, chopped chord stabs: playful launches, social Shorts"),
+    "dnb":           dict(bpm=172, minor=True, kind="dnb", lead=["warm", "pluck", "lead"], use="fast breakbeats, a rolling reese bass: speed, performance, fast dev tools"),
+    "minimal-tech":  dict(bpm=126, minor=True, kind="minimal", lead=["bell", "pluck"], use="dry clicks, rimshots, deep sub, hypnotic: infra, CLIs, serious tools"),
+    "indie-electro": dict(bpm=118, minor=False, kind="indie", lead=["square", "pluck", "lead"], use="driving eighth-note bass, bright arps, claps: consumer and creative tools"),
+    "jazz-hop":      dict(bpm=88, minor=False, kind="boombap", sw8=0.1, lead=["keys", "bell"], use="swung boom-bap, jazzy seventh chords, soft keys: indie makers, notes and writing apps"),
+    "phonk":         dict(bpm=140, minor=True, kind="phonk", lead=["cowbell", "bell"], use="cowbell melody, distorted 808s, dark drive: gaming, edgy hype edits"),
+    "ambient-pulse": dict(bpm=96, minor=False, kind="pulse", lead=["bell", "pluck", "keys"], use="soft pulsing pads, a gentle kick, airy: AI and research tools, calm teasers"),
+    "breakbeat":     dict(bpm=130, minor=True, kind="breaks", lead=["warm", "square", "lead"], use="broken beats, punchy snares, an acid bass: bold teasers, hacker tools"),
 }
+# 16-step drum grooves, three per kind (k kick, s snare or clap, h hat with o = open and r = a triplet roll, r rim)
+DRUMS = {
+    "twostep": [dict(k="x.........x.....", s="....x.......x...", h="..x...x...x...x.", r=".......x......x."),
+                dict(k="x......x..x.....", s="....x.......x..x", h="x.x.x.x.x.x.x.x.", r="...x.......x...."),
+                dict(k="x.....x.......x.", s="....x.......x...", h="..x..x.x..x..x.o", r=".x.......x......")],
+    "dnb":     [dict(k="x.........x.....", s="....x.......x...", h="x.x.x.x.x.x.x.x.", r="..............x."),
+                dict(k="x.x.......x.....", s="....x..x....x...", h="xxx.xxx.xxx.xxx.", r="........x......."),
+                dict(k="x......x..x.....", s="....x.......x.x.", h="x.x.x.x.x.x.x.xx", r="...x.......x....")],
+    "minimal": [dict(k="x...x...x...x...", s="................", h="..x...x...x...x.", r="...x..x....x..x."),
+                dict(k="x...x...x...x...", s="....x.......x...", h=".xx..xx..xx..xx.", r="..x.....x.x....."),
+                dict(k="x...x...x...x..x", s="............x...", h="..o...o...o...o.", r=".x..x..x.x..x..x")],
+    "indie":   [dict(k="x...x...x...x...", s="....x.......x...", h="x.x.x.x.x.x.x.x.", r=""),
+                dict(k="x.....x.x...x...", s="....x.......x...", h="..o...o...o...o.", r="......x.......x."),
+                dict(k="x...x...x...x.x.", s="....x.......x...", h="xxxxxxxxxxxxxxxx", r="")],
+    "boombap": [dict(k="x.......x.x.....", s="....x.......x...", h="x.x.x.x.x.x.x.x.", r=""),
+                dict(k="x..x......x.....", s="....x.......x..x", h="x.x.x.x.x.xxx.x.", r="..........x....."),
+                dict(k="x.......x..x..x.", s="....x.......x...", h="x...x...x...x...", r="..x.......x.....")],
+    "phonk":   [dict(k="x.........x.....", s="........x.......", h="x.x.x.x.x.x.x.r.", r=""),
+                dict(k="x..x......x..x..", s="........x.......", h="x.x.r.x.x.x.r.xx", r=""),
+                dict(k="x.....x...x.....", s="........x......x", h="xxx.x.x.xxx.x.r.", r="")],
+    "pulse":   [dict(k="x.......x.......", s="................", h="..x...x...x...x.", r=""),
+                dict(k="x.....x...x.....", s="................", h="x.x.x.x.x.x.x.x.", r=""),
+                dict(k="x...............", s="............x...", h="..xx..xx..xx..xx", r="")],
+    "breaks":  [dict(k="x.........x.....", s="....x..x.x..x...", h="x.x.x.x.x.x.x.x.", r=""),
+                dict(k="x.x.......x..x..", s="....x.......x...", h="x.xxx.x.x.xxx.x.", r=""),
+                dict(k="x......x.x......", s="....x.......x.x.", h="x.x.x.x.x.x.x.x.", r="..x.......x.....")],
+}
+# 16-step basslines, three per genre: x root, 3 third, 5 fifth, o octave up
+BASS = {
+    "house":         ["..x...x...x...x.", "..x...x...x.x.x.", "..x...o...x...o."],
+    "bright":        ["..x...x...x...x.", "..x...x...x.x.x.", "..x...o...x...o."],
+    "synthwave":     ["x.x.x.x.x.x.x.x.", "x.xxx.xxx.xxx.xx", "x.o.x.o.x.o.x.o."],
+    "uk-garage":     ["x.....x...x.....", "x..x......x..x..", "x.....x.x.....x."],
+    "dnb":           ["x.......x.......", "x.........x.....", "x.....x.....x..."],
+    "minimal-tech":  ["..x...x...x...x.", "..x..x....x..x..", "...x..x....x..x."],
+    "indie-electro": ["x.x.x.x.x.x.x.x.", "x.xox.xox.xox.xo", "xxx.xxx.xxx.xxx."],
+    "jazz-hop":      ["x...3...5...o...", "x...5...3...x...", "x...o...5...3..."],
+    "phonk":         ["x.........x.....", "x..x......x..x..", "x.....x...x....."],
+    "ambient-pulse": ["x...............", "x.......5.......", "x...........x..."],
+    "breakbeat":     ["x.xx.x.xx.x.x.xo", "x..x..x..x..x.x.", "xox.x.xox.x.x.o."],
+}
+# extra percussion over the classic genres' drums, one picked per variant ("" = none; s shaker, r rim)
+PERC = ["", "..s...s...s...s.", ".s.s.s.s.s.s.s.s", "...r..r....r..r.", "s.s.s.s.s.s.s.sr"]
 NOTE = {n: i for i, n in enumerate(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])}
 NOTE.update({"Db": 1, "Eb": 3, "Gb": 6, "Ab": 8, "Bb": 10})
 MAJOR, MINOR = [0, 2, 4, 5, 7, 9, 11], [0, 2, 3, 5, 7, 8, 10]
-PROGS = {True: [[0, 5, 2, 6], [0, 3, 4, 0], [0, 5, 6, 4]], False: [[0, 4, 5, 3], [0, 5, 3, 4], [3, 0, 4, 5]]}
+PROGS = {True: [[0, 5, 2, 6], [0, 3, 4, 0], [0, 5, 6, 4], [0, 6, 5, 4], [0, 2, 5, 4], [5, 3, 0, 4]],
+         False: [[0, 4, 5, 3], [0, 5, 3, 4], [3, 0, 4, 5], [0, 3, 5, 4], [5, 3, 0, 4], [0, 2, 3, 4]]}
+JAZZ = [[1, 4, 0, 5], [0, 5, 1, 4], [3, 2, 1, 4]]  # ii-V-I moves for jazz-hop's seventh chords
 
 
 def hz(m: float) -> float:
@@ -206,6 +264,38 @@ def taiko(rng):
     return np.sin(2 * np.pi * (60 + 40 * np.exp(-t / 0.05)) * t) * np.exp(-t / 0.3) + fir(rng.standard_normal(n), 500) * np.exp(-t / 0.05) * 0.6
 
 
+def rim(rng):
+    n = int(0.08 * SR)
+    t = np.arange(n) / SR
+    return (np.sin(2 * np.pi * 1700 * t) * 0.6 + fir(rng.standard_normal(n), 2500, high=True) * 0.5) * np.exp(-t / 0.012)
+
+
+def shaker(rng):
+    n = int(0.07 * SR)
+    t = np.arange(n) / SR
+    return fir(rng.standard_normal(n), 6000, high=True) * np.minimum(1, t / 0.008) * np.exp(-t / 0.025)
+
+
+def cowbell(rng, f, dur):
+    """Phonk cowbell: two square partials a fifth-and-a-bit apart, band-limited, fast decay."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    y = osc(f, n, "square", rng) + osc(f * 1.48, n, "square", rng) * 0.8
+    return fir(fir(y, 4500), 500, high=True) * np.exp(-t / min(0.25, dur / 2)) * 0.6
+
+
+def reese(rng, f, dur):
+    """DnB reese: detuned saws, low-passed, with a sine sub."""
+    n = int(dur * SR)
+    y = osc(f, n, "saw", rng, -14) + osc(f, n, "saw", rng, 14) + osc(f / 2, n, "sine", rng) * 0.9
+    return np.tanh(fir(y, 650) * 1.4) * env(n, 0.01, 0.3, 0.8, 0.05)
+
+
+def acid(rng, f, dur, cut):
+    n = int(dur * SR)
+    return np.tanh(fir(osc(f, n, "saw", rng), cut) * 2.2) * env(n, 0.003, 0.08, 0.4, 0.02)
+
+
 def riser(rng, dur):
     n = int(dur * SR)
     t = np.arange(n) / n
@@ -222,16 +312,23 @@ def crackle(rng, seconds):
 
 
 # ---------- composition ----------
-def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None, key: str, minor: bool | None, seed: int):
+def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None, key: str, minor: bool | None, seed: int,
+            variant: int | None = None):
     g = GENRES[genre]
+    kind = g.get("kind")
     rng = np.random.default_rng(seed)
+    # Arrangement picks on their own stream: --variant changes the groove without touching the melody.
+    vrng = np.random.default_rng([seed if variant is None else variant, 7919])
+    V = {"groove": int(vrng.integers(3)), "bass": int(vrng.integers(3)), "perc": int(vrng.integers(len(PERC))),
+         "lead": g["lead"][int(vrng.integers(len(g["lead"])))], "arc": ["straight", "breakdown", "lift"][int(vrng.integers(3))]}
     bpm = bpm or g["bpm"]
     minor = g["minor"] if minor is None else minor
     beat = 60 / bpm
     bar = 4 * beat
     root = 24 + NOTE[key] + (12 if NOTE[key] < 7 else 0)  # bass root between G1 and F#2
     scale = MINOR if minor else MAJOR
-    prog = PROGS[minor][rng.integers(len(PROGS[minor]))]
+    progs = JAZZ if genre == "jazz-hop" else PROGS[minor]
+    prog = progs[rng.integers(len(progs))]
     nbars = int(np.ceil(seconds / bar))
     # the first bar line at or after drop_at, allowing ~3% of a bar of slack so 3.43 s at 140 BPM means bar 2, not bar 3
     drop_bar = max(1, min(nbars - 2, int(np.ceil((drop_at if drop_at is not None else seconds * 0.25) / bar - 0.03))))
@@ -246,22 +343,76 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
     def new_motif() -> list[int]:
         return [int(rng.integers(0, 5)) * 2 % 7 for _ in range(4)] + [int(rng.integers(0, 7)) for _ in range(4)]
 
+    def step(t0: float, i: int) -> float:  # time of 16th step i in the bar, with the genre's shuffle and swing
+        return t0 + i * beat / 4 + (g.get("sw16", 0) * beat / 4 if i % 2 else 0) + (g.get("sw8", 0) * beat if i % 4 == 2 else 0)
+
+    def pattern(t0: float, pat: dict, only_hats: bool = False) -> None:
+        clap_kind = kind in ("indie", "minimal", "twostep")
+        soft = kind == "pulse"
+        for i in range(16):
+            t = step(t0, i)
+            h = pat["h"][i]
+            if h in "xo":
+                mix.add(t, hat(rng, open_=h == "o"), (0.04 if soft else 0.09) * (0.6 if only_hats else 1), pan=0.3)
+            elif h == "r":
+                for r in range(3):
+                    mix.add(t + r * beat / 12, hat(rng), 0.06, pan=0.3)
+            if only_hats:
+                continue
+            if pat["k"][i] == "x":
+                mix.add(t, kick(rng, 0.6 if soft else 1.0), 0.35 if soft else 0.55)
+                mix.kicks.append(t)
+            if pat["s"][i] == "x":
+                mix.add(t, clap(rng) if clap_kind else snare(rng, 200, 0.25 if kind != "dnb" else 0.2),
+                        (0.2 if soft else 0.35) * (0.7 if kind == "minimal" else 1), send=0.25)
+            if pat["r"][i:i + 1] == "x":
+                mix.add(t, rim(rng), 0.18, pan=-0.25, send=0.1)
+
+    def bassline(t0: float, d: int, b: int, pat: str) -> None:
+        hits = [i for i, ch in enumerate(pat) if ch != "."]
+        for j, i in enumerate(hits):
+            gap = ((hits[j + 1] if j + 1 < len(hits) else 16) - i) * beat / 4
+            m = {"x": deg(d, 0), "o": deg(d, 1), "5": deg(d + 4, 0), "3": deg(d + 2, 0)}[pat[i]]
+            f, t = hz(m), step(t0, i)
+            if genre in ("house", "bright"):
+                mix.add(t, bass(rng, f, min(gap * 0.95, beat * 0.45), "saw", 700), 0.3, duck=True)
+            elif genre == "synthwave":
+                mix.add(t, bass(rng, f, min(gap * 0.95, beat * 0.45), "saw", 900), 0.26, duck=True)
+            elif genre in ("uk-garage", "minimal-tech"):
+                mix.add(t, bass(rng, f, min(gap * 0.9, beat * 0.9), "sine", 300), 0.42, duck=True)
+            elif genre == "dnb":
+                mix.add(t, reese(rng, f, gap * 0.95), 0.3)
+            elif genre == "indie-electro":
+                mix.add(t, bass(rng, f, min(gap * 0.95, beat * 0.45), "saw", 1100), 0.26, duck=True)
+            elif genre == "jazz-hop":
+                mix.add(t, bass(rng, f, gap * 0.9, "sine", 500), 0.34)
+            elif genre == "phonk":
+                mix.add(t, b808(rng, f, gap * 0.95, hz(m + 7) if j % 2 else None), 0.42)
+            elif genre == "ambient-pulse":
+                mix.add(t, bass(rng, f, gap * 0.95, "sine", 300), 0.26, send=0.1)
+            elif genre == "breakbeat":
+                cut = 400 + 1800 * (0.5 + 0.5 * np.sin(2 * np.pi * (b * 16 + i) / 32))
+                mix.add(t, acid(rng, f, min(gap * 0.9, beat * 0.22), cut), 0.2)
+
     motif, motif2 = new_motif(), new_motif()
     rhythm = [0, 0.75, 1.5, 2, 2.5, 3, 3.5][: 5 + int(rng.integers(0, 3))]
     rhythm2 = [[0, 0.5, 1.5, 2.5, 3], [0, 1, 1.75, 2.5, 3.25], [0.5, 1, 2, 2.75, 3.5]][int(rng.integers(0, 3))]
     half = drop_bar + max(1, (nbars - 1 - drop_bar) // 2)  # first bar of the main section's second half
-    swing = beat * 0.12 if genre == "lofi" else 0.0
+    swing = beat * 0.12 if genre == "lofi" else beat * g.get("sw8", 0)
+    brk_bar = nbars - 2 if V["arc"] == "breakdown" and nbars - 2 > half else -1  # a bar without drums or bass before the end
     sections = []
 
     for b in range(nbars):
         t0 = b * bar
         d = prog[b % 4]
         part = "intro" if b < drop_bar - 1 else "build" if b == drop_bar - 1 else "end" if b == nbars - 1 else "main"
-        if not sections or sections[-1]["name"] != part:
-            sections.append({"name": part, "start": round(t0, 3)})
-        full, last = part in ("main",), part == "end"
-        second = full and b >= half
-        chord_notes = chord(d, 2, 4 if genre in ("lofi", "calm", "synthwave") else 3)
+        brk = b == brk_bar
+        name = "break" if brk else part
+        if not sections or sections[-1]["name"] != name:
+            sections.append({"name": name, "start": round(t0, 3)})
+        full, last = part in ("main",) and not brk, part == "end"
+        second = part == "main" and b >= half
+        chord_notes = chord(d, 2, 4 if genre in ("lofi", "calm", "synthwave", "jazz-hop", "ambient-pulse") else 3)
 
         # harmony bed
         if genre in ("synthwave", "cinematic", "calm", "lofi", "house", "bright", "hype"):
@@ -274,25 +425,49 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
             else:
                 mix.add(t0, pad(rng, [hz(m) for m in chord_notes], bar + 0.2, cut, "saw" if genre != "calm" else "sine"),
                         0.22 if genre in ("cinematic", "calm") else 0.13, send=0.5, duck=genre in ("house", "synthwave"))
+        elif genre == "jazz-hop":
+            for i, m in enumerate(chord_notes):
+                mix.add(t0 + i * 0.015, keys(rng, hz(m), bar * 0.95), 0.15, pan=(i - 1.5) * 0.3, send=0.3)
+        elif genre == "uk-garage":
+            stabs = ["...x..x....x..x.", "..x..x...x..x...", ".x...x...x...x.."][V["groove"]] if part != "intro" else ""
+            for i in (i for i, ch in enumerate(stabs) if ch == "x"):
+                for j, m in enumerate(chord_notes):
+                    mix.add(step(t0, i), keys(rng, hz(m + 12), beat * 0.35), 0.1, pan=(j - 1) * 0.3, send=0.3)
+        elif genre == "ambient-pulse":
+            sig = pad(rng, [hz(m) for m in chord_notes], bar + 0.2, 2000, "sine")
+            tt = np.arange(len(sig)) / SR
+            mix.add(t0, sig * (0.55 + 0.45 * np.abs(np.cos(np.pi * tt / (beat / 2)))), 0.22, send=0.6)
+        elif kind:
+            cut = {"dnb": 1500, "minimal-tech": 700, "indie-electro": 2400, "phonk": 800, "breakbeat": 1200}[genre]
+            mix.add(t0, pad(rng, [hz(m) for m in chord_notes], bar + 0.2, cut), 0.08 if genre == "minimal-tech" else 0.11,
+                    send=0.5, duck=genre in ("minimal-tech", "indie-electro"))
         if genre == "chiptune":
             for i in range(16):  # fast arpeggio
                 m = chord_notes[i % len(chord_notes)] + 12
                 mix.add(t0 + i * beat / 4, pluck(rng, hz(m), beat / 4, 3, "square"), 0.08, pan=0.2 * ((i % 2) * 2 - 1))
+        if genre == "indie-electro" and part != "intro":
+            for i in range(8):  # bright eighth-note arp
+                mix.add(t0 + i * beat / 2, pluck(rng, hz(chord_notes[i % 3] + 24), beat / 2, 2), 0.05, pan=0.3 * ((i % 2) * 2 - 1))
 
         # drums
-        def drums(kind: str):
+        def drums(kind_: str):
             for i in range(4):
                 t = t0 + i * beat
-                if kind in ("four", "half") and (kind == "four" or i in (0,)):
+                if kind_ in ("four", "half") and (kind_ == "four" or i in (0,)):
                     mix.add(t, kick(rng), 0.55)
                     mix.kicks.append(t)
-                if kind == "half" and i == 2:
+                if kind_ == "half" and i == 2:
                     mix.add(t, snare(rng, 200, 0.3), 0.4, send=0.25)
-                if kind == "four" and i in (1, 3):
+                if kind_ == "four" and i in (1, 3):
                     mix.add(t, clap(rng) if genre in ("house", "bright") else snare(rng), 0.35, send=0.2)
-                if kind == "four":
+                if kind_ == "four":
                     mix.add(t + beat / 2, hat(rng, open_=genre == "house"), 0.12, pan=0.3)
-        if genre in ("house", "bright", "chiptune") and full:
+        if kind:
+            if full:
+                pattern(t0, DRUMS[kind][V["groove"]])
+            elif part in ("intro", "build") and kind not in ("boombap", "pulse") and not brk:
+                pattern(t0, DRUMS[kind][V["groove"]], only_hats=True)  # ticking hats so the intro is never silent
+        elif genre in ("house", "bright", "chiptune") and full:
             drums("four")
         elif genre == "synthwave" and full:
             for i in range(4):
@@ -303,7 +478,7 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
                     mix.add(t0 + i * beat, snare(rng, 180, 0.4), 0.38, send=0.6)  # big gated-style snare
                 for h in range(2):
                     mix.add(t0 + i * beat + h * beat / 2, hat(rng), 0.07, pan=-0.2)
-        elif genre == "lofi" and part != "intro":
+        elif genre == "lofi" and part != "intro" and not brk:
             for i in range(4):
                 if i in (0, 2) or (i == 3 and rng.random() < 0.4):
                     mix.add(t0 + i * beat + (beat / 2 if i == 3 else 0), kick(rng, 0.6), 0.35)
@@ -325,29 +500,36 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
                 n = 3 if i in rolls else 1
                 for r in range(n):
                     mix.add(t0 + i * beat / 4 + r * beat / 12, hat(rng), 0.06, pan=0.3)
-        elif genre == "cinematic" and part in ("main", "build"):
+        elif genre == "cinematic" and part in ("main", "build") and not brk:
             for i in range(4):
                 if i in (0, 2) or part == "build":
                     mix.add(t0 + i * beat, taiko(rng), 0.45 if i == 0 else 0.3, send=0.4)
         elif genre == "calm" and full:
             for i in range(8):
                 mix.add(t0 + i * beat / 2, hat(rng), 0.025, pan=0.4)
+        if full and not kind and genre not in ("calm", "cinematic") and PERC[V["perc"]]:
+            for i, ch in enumerate(PERC[V["perc"]]):  # the variant's extra percussion layer
+                if ch == "s":
+                    mix.add(t0 + i * beat / 4 + (swing if i % 4 == 2 else 0), shaker(rng), 0.07, pan=-0.35)
+                elif ch == "r":
+                    mix.add(t0 + i * beat / 4, rim(rng), 0.12, pan=0.35, send=0.1)
+        if V["arc"] == "lift" and second and not kind and genre not in ("calm", "cinematic"):
+            for i in range(4):  # open hats on the off-beats lift the second half
+                mix.add(t0 + i * beat + beat / 2, hat(rng, open_=True), 0.05, pan=-0.3)
 
         # bass
         bm = deg(d, 0)
-        if genre == "hype" and part != "intro":
+        if brk:
+            pass
+        elif genre in BASS and part != "intro":
+            bassline(t0, d, b, BASS[genre][V["bass"]])
+        elif genre == "hype" and part != "intro":
             if second:  # a busier, syncopated 808 line
                 mix.add(t0, b808(rng, hz(bm), beat * 1.4), 0.42)
                 mix.add(t0 + 1.5 * beat, b808(rng, hz(bm), beat * 0.9), 0.34)
                 mix.add(t0 + 2.75 * beat, b808(rng, hz(deg(d + 4, 0)), beat * 1.1, hz(bm)), 0.36)
             else:
                 mix.add(t0, b808(rng, hz(bm), bar * 0.7, hz(bm + 7) if b % 2 else None), 0.42)
-        elif genre in ("house", "bright") and part != "intro":
-            for i in range(4):
-                mix.add(t0 + i * beat + beat / 2, bass(rng, hz(bm), beat * 0.45, "saw", 700), 0.3, duck=True)
-        elif genre == "synthwave" and part != "intro":
-            for i in range(8):
-                mix.add(t0 + i * beat / 2, bass(rng, hz(bm), beat * 0.45, "saw", 900), 0.26, duck=True)
         elif genre == "chiptune" and part != "intro":
             for i in range(8):
                 mix.add(t0 + i * beat / 2, bass(rng, hz(bm + (12 if i % 2 else 0)), beat * 0.4, "square", 2500), 0.16)
@@ -359,35 +541,37 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
             base = motif2 if second else motif
             # two-bar phrases: a call, then an answer that moves the second half and lands on a chord tone
             notes = base if b % 2 == 0 else base[:4] + [m - 1 for m in base[4:6]] + [0, 2]
-            inst = {"house": "pluck", "synthwave": "lead", "lofi": "keys", "cinematic": "bell", "hype": "warm",
-                    "chiptune": "square", "calm": "pluck", "bright": "pluck"}[genre]
+            inst = V["lead"]
             steps = [0] if last else (rhythm2 if second else rhythm)
+            lift = 12 if V["arc"] == "lift" and second else 0
             for j, st in enumerate(steps):
                 dg = d + (notes[j % len(notes)] if not last else 0)
-                m = deg(dg, 2 if genre == "hype" else 3) + (12 if genre in ("chiptune", "bright") else 0)
+                m = deg(dg, 2 if genre == "hype" and inst == "warm" else 3) + (12 if genre in ("chiptune", "bright") else 0) + lift
                 ln = beat * (1.8 if last else 0.9)
                 sig = {"pluck": lambda: pluck(rng, hz(m), ln, 1.5), "keys": lambda: keys(rng, hz(m), ln),
                        "bell": lambda: bell(rng, hz(m), ln * 1.5), "square": lambda: pluck(rng, hz(m), ln, 2.5, "square"),
-                       "warm": lambda: warm(rng, hz(m), ln * 1.2),
+                       "warm": lambda: warm(rng, hz(m), ln * 1.2), "cowbell": lambda: cowbell(rng, hz(m), ln),
                        "lead": lambda: fir(osc(hz(m), int(ln * SR), "saw", rng), 2400) * env(int(ln * SR), 0.01, 0.2, 0.6, 0.1)}[inst]()
-                mix.add(t0 + st * beat + (swing if genre == "lofi" and st % 1 else 0), sig, 0.2 if inst == "warm" else 0.16,
+                mix.add(t0 + st * beat + (swing if st % 1 else 0), sig, 0.2 if inst == "warm" else 0.12 if inst == "cowbell" else 0.16,
                         pan=0.15, send=0.25 if inst == "warm" else 0.35)
 
-        # build: riser into the drop, snare roll in the last bar
-        if part == "build" and genre not in ("calm", "lofi"):
+        # build: riser into the drop, snare roll in the last bar; a riser through the breakdown too
+        if (part == "build" or brk) and genre not in ("calm", "lofi", "jazz-hop"):
             mix.add(t0, riser(rng, bar), 0.12)
-            if genre in ("house", "bright", "hype", "synthwave", "chiptune"):
+            if genre not in ("cinematic", "ambient-pulse"):
                 for i in range(8):
                     mix.add(t0 + bar / 2 + i * beat / 4, snare(rng, 200, 0.12), 0.06 + 0.03 * i)
-        if b == drop_bar and genre not in ("calm", "lofi"):
+        if b == drop_bar and genre not in ("calm", "lofi", "jazz-hop", "ambient-pulse"):
             mix.add(t0, kick(rng), 0.4)  # an extra hit on the drop
             if genre == "cinematic":
                 mix.add(t0, taiko(rng), 0.6, send=0.6)
 
-    if genre == "lofi":
-        mix.add(0, crackle(rng, nbars * bar), 0.6, pan=0.1)
-    room = {"cinematic": 3.0, "calm": 2.6, "synthwave": 2.2, "lofi": 1.2}.get(genre, 1.5)
-    pump = {"house": 0.6, "synthwave": 0.45, "bright": 0.35}.get(genre, 0.0)
+    if genre in ("lofi", "jazz-hop"):
+        mix.add(0, crackle(rng, nbars * bar), 0.6 if genre == "lofi" else 0.35, pan=0.1)
+    room = {"cinematic": 3.0, "calm": 2.6, "synthwave": 2.2, "lofi": 1.2, "jazz-hop": 1.2, "ambient-pulse": 2.8,
+            "minimal-tech": 1.8, "dnb": 1.6}.get(genre, 1.5)
+    pump = {"house": 0.6, "synthwave": 0.45, "bright": 0.35, "minimal-tech": 0.5, "indie-electro": 0.35, "uk-garage": 0.4,
+            "ambient-pulse": 0.3, "dnb": 0.25}.get(genre, 0.0)
     out = mix.render(room, pump)
     total = int(seconds * SR)
     out = out[:total]
@@ -396,7 +580,9 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
     cues = {"genre": genre, "bpm": bpm, "beat": round(beat, 5), "bar": round(bar, 5), "first_beat": 0.0,
             "drop": round(drop_bar * bar, 3), "bars": [round(i * bar, 3) for i in range(nbars + 1) if i * bar <= seconds],
             "sections": [dict(s, end=round(min(seconds, sections[i + 1]["start"] if i + 1 < len(sections) else seconds), 3)) for i, s in enumerate(sections)],
-            "key": key + (" minor" if minor else " major"), "seed": seed}
+            "key": key + (" minor" if minor else " major"), "seed": seed, "variant": variant,
+            "variation": {"progression": [int(x) for x in prog], "groove": V["groove"], "bass": V["bass"],
+                          "perc": PERC[V["perc"]] if not kind else "", "lead": V["lead"], "arc": V["arc"]}}
     return out, cues
 
 
@@ -404,7 +590,7 @@ def main() -> None:
     a = sys.argv[1:]
     if "--list" in a or not a:
         for name, g in GENRES.items():
-            print(f"  {name:10s} {g['bpm']:3d} BPM  {g['use']}")
+            print(f"  {name:14s} {g['bpm']:3d} BPM  {g['use']}")
         return
     opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d  # noqa: E731
     genre = opt("--genre", "house")
@@ -413,8 +599,12 @@ def main() -> None:
     seconds = float(opt("--seconds", 20))
     out = Path(opt("--out", "music.wav"))
     minor = True if "--minor" in a else False if "--major" in a else None
+    key = opt("--key", "A")
+    if key not in NOTE:
+        sys.exit(f"unknown key {key}; use one of {', '.join(NOTE)}")
     audio, cues = compose(genre, seconds, float(opt("--drop-at")) if opt("--drop-at") else None,
-                          float(opt("--bpm")) if opt("--bpm") else None, opt("--key", "A"), minor, int(opt("--seed", 7)))
+                          float(opt("--bpm")) if opt("--bpm") else None, key, minor, int(opt("--seed", 7)),
+                          int(opt("--variant")) if opt("--variant") else None)
     with wave.open(str(out), "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
@@ -422,7 +612,9 @@ def main() -> None:
         w.writeframes((audio * 32767).astype("<i2").tobytes())
     out.with_name(out.stem + ".cues.json").write_text(json.dumps(cues, indent=1))
     parts = ", ".join(f"{sec['name']} {sec['start']}" for sec in cues["sections"])
-    print(f"wrote {out} ({seconds:.1f} s, {genre}, {cues['bpm']} BPM, {cues['key']}); drop at {cues['drop']} s; sections: {parts}")
+    v = cues["variation"]
+    print(f"wrote {out} ({seconds:.1f} s, {genre}, {cues['bpm']} BPM, {cues['key']}); drop at {cues['drop']} s; sections: {parts}; "
+          f"variation: groove {v['groove']}, bass {v['bass']}, lead {v['lead']}, arc {v['arc']}")
 
 
 if __name__ == "__main__":

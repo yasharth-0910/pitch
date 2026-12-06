@@ -51,7 +51,7 @@
       "max_chars": 4000
     },
     "gemini": {
-      "voice": "Fola",
+      "voice": "Kore",
       "max_chars": 3800,
       "models": [
         {
@@ -61,16 +61,6 @@
         },
         {
           "id": "gemini-3.8-flash-lite-tts",
-          "rpm": 3,
-          "rpd": 10
-        },
-        {
-          "id": "gemini-3.1-flash-tts",
-          "rpm": 3,
-          "rpd": 10
-        },
-        {
-          "id": "gemini-2.5-flash-preview-tts",
           "rpm": 3,
           "rpd": 10
         }
@@ -83,7 +73,11 @@
       "url": "https://api.elevenlabs.io",
       "model": "eleven_multilingual_v2",
       "voice": "",
-      "max_chars": 4000
+      "max_chars": 4000,
+      "models": [
+        "eleven_multilingual_v2",
+        "eleven_v4"
+      ]
     }
   },
   "audio": {

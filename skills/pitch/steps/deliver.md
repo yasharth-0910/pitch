@@ -15,7 +15,7 @@ Render thumbnails and the social card with `render.cjs <page> --still <t> --out 
 
 ## Then
 
-- **Append to `$SK/state/history.md`** (create it if missing): date, project, video types, hook type and line, palette hexes, fonts, framing, signature device, move families, music (source or genre and seed, tempo), and voice (provider, name).
+- **Append to `$SK/state/history.md`** (create it if missing): date, project, video types, archetype, hook type and line, palette hexes, fonts, framing, signature device, move families, music (source, or genre + seed + variant, tempo), and voice (provider, name, style).
 - **Check `git status`** in the project: only `demo-output/` is new.
 - **Report to the user:**
   - where each file is;

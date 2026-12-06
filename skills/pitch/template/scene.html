@@ -8,6 +8,7 @@
 <head>
   <meta charset="utf-8" />
   <title>scene</title>
+  <!-- <link rel="stylesheet" href="fonts/fonts.css" />   bundled fonts: copy $SK/assets/fonts/ here as fonts/ -->
   <style>
     /* Structure the engine relies on. Keep these; style everything else from the design pass. */
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
@@ -25,7 +26,9 @@
 
     /* Design pass goes here: tokens from the project's own CSS or brand, then each scene's styling.
        :root { --bg: ; --ink: ; --muted: ; --accent: ; --font: ; }
-       @font-face { font-family: "..."; src: url(fonts/....woff2); } */
+       @font-face { font-family: "..."; src: url(fonts/....woff2); }   (font files copied next to the page)
+       Or a local stack from the archetype table in steps/design.md. render.cjs and stills.cjs print FONT FALLBACK
+       when the first font of a stack isn't really there. */
   </style>
 </head>
 <body>

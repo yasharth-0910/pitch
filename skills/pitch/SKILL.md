@@ -21,6 +21,8 @@ Two dials, set in plain words or by name (both explained in `recipes/presets.md`
 
 The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
 
+**Reference (`--ref`):** the user can point at a video, screenshots or a link they like as look and pacing inspiration. `scripts/ref.py` turns it into a contact sheet and numbers; how and when is in `steps/read.md`.
+
 **Paths:**
 - `$SK` is this skill's folder;
 - `$OUT` is `demo-output/` in the project root;
@@ -44,7 +46,7 @@ The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
 - **Write only into `demo-output/`.** Run every `uv` command with `--no-project`. At the end `git status` may show only `demo-output/` as new.
 - **No commits.** Suggest adding `demo-output/` to `.gitignore`; don't add it.
 - **Look before you render.** Never run `render.cjs` until the stills gate in `steps/render.md` passes on a fresh `stills.cjs` sheet.
-- **Plain copy:** no hype words ("revolutionary", "seamless", "unleash"), no emoji unless the project uses them.
+- **Plain copy, no template looks:** follow the anti-slop banlists (copy in `steps/plan.md`, visuals in `steps/design.md`); no emoji unless the project uses them.
 
 ## Before step 1: check the tools
 
@@ -72,3 +74,5 @@ Work through them in order. **Read a step's file when you start that step, not b
 | 9. Deliver | `steps/deliver.md` | thumbnails, subtitles, titles, the report |
 
 A voice-led `demo` runs step 8's voicing right after its script is written (step 3), because the scene timing depends on the clips. When something misbehaves, read `recipes/gotchas.md`.
+
+**Edits after a render** ("swap the song", "scene 3 is too slow", "now a 9:16 Short", "a README GIF"): when `$OUT/work/` already exists, read `steps/revise.md` and rerun only the affected stage.

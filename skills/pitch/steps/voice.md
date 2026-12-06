@@ -5,10 +5,23 @@ Skip the voicing part when the video has no voice. Captions still work without o
 ## Choosing the voice
 
 ```bash
-python3 $SK/scripts/voice.py status
+python3 $SK/scripts/voice.py --probe          # one JSON line: what works right now (no keys printed, nothing sent)
+python3 $SK/scripts/voice.py status           # the same in words, with costs and setup steps
 ```
 
-It prints what's ready, what else exists, what each costs and how to set it up. On `auto` it uses VoiceStudio if it's running, then Gemini if a key is set, then the system voice. ElevenLabs (paid) is only used when chosen.
+On `auto` it uses VoiceStudio if it's running, then Gemini if a key is set, then the system voice. ElevenLabs (paid) is never picked by `auto`. Use it only when the user said so in chat, and run with `--yes` only after they OK the character count.
+
+**Pick a voice for this video, not a habit.** Every video gets its own voice and delivery, matched to the design's mood and motion level. Check `$SK/state/history.md` and don't reuse the last video's voice + style pair.
+
+```bash
+python3 $SK/scripts/voice.py --list-voices --provider gemini       # 30 voices with a style tag and what each suits
+python3 $SK/scripts/voice.py --list-voices --provider elevenlabs   # curated archetypes, models, the account's voices
+```
+
+- **Gemini 3.8:** pick a voice from the list (an Extended Voice Library name or a custom `voice_...` id also works). Add `"style"` to the script (or `--style`) with a short delivery direction, for example `"calm, warm, unhurried"` or `"fast, punchy, grinning"`. It goes in `speech_metadata.style`, so it is never read aloud. Never write directions into the line text.
+- **ElevenLabs:** an archetype name or a raw voice id. `--model eleven_multilingual_v2` (default) for steady demos, `eleven_v4` for expressive launch cuts.
+- **VoiceStudio and the system voice:** `--list-voices --provider voicestudio|os`, then `--voice <id>`.
+- Rough match: `calm` demos get an even or warm voice with a slow style; `bold` gets firm or bright; `wild`/`insane` get excitable or forward with a fast, punchy style.
 
 If only the system voice is available, **ask the user once**, passing on that list in plain words:
 - the system voice now (free, local, basic);
@@ -18,13 +31,15 @@ If only the system voice is available, **ask the user once**, passing on that li
 
 Keys go in their shell environment or `$SK/.env`. **Never ask for a key in chat**, and never write one yourself. `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.
 
-**To compare voices,** run `voice.py voices --provider P`, then `voice.py try "<line>" --provider P --voice V`, which writes a sample to `demo-output/voice-tries/`. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
+**To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `demo-output/voice-tries/`. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
 
 ## Voicing
 
 ```bash
-python3 $SK/scripts/voice.py speak $OUT/work/<type>.json [--provider P]
+python3 $SK/scripts/voice.py speak $OUT/work/<type>.json [--provider P] [--voice V] [--style S] [--model M]
 ```
+
+The script's `"voice"`, `"style"` and `"model"` are the defaults; flags override them. Changing any of them re-voices the lines (unchanged lines with the same voice, style and model stay cached).
 
 - **Requests:** it prints the count before sending, and unchanged lines cost nothing.
 - **VoiceStudio and Gemini** voice the whole script in as few requests as their limits allow, then cut it into lines. VoiceStudio and ElevenLabs also save each word's time for captions.

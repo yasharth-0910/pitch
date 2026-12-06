@@ -31,14 +31,17 @@ The craft, the move catalog and the style vocabularies are in `$SK/recipes/motio
 
 ## Effort
 
+Effort buys craft and iteration, not just reading time.
+
 | | `quick` | `standard` (default) | `max` |
 |---|---|---|---|
 | Videos | one (`short` unless named) | `short` and `demo` (or what's named) | `short`, `teaser` and `demo` |
-| Reading | README, main screens or commands, docs index | all of `steps/read.md` | all of `steps/read.md`, plus local decision records, eval reports and the full local git history (never GitHub issues or PR comments) |
-| Captures | 3 to 6 | 6 to 20 | up to 60, desktop and mobile widths |
-| Design | one direction | one direction, with the originality check | **two directions**, each shown as 3 stills side by side; pick the stronger, say why in the plan |
-| Music | synthesized, simple | synthesized, or the user's track | written for the cut, with hits on every scene change and a riser into the drop |
-| Checks | one stills sheet | stills of every scene and transition | stills, a partial render of each section, then a second critique pass that fixes the 3 weakest moments |
+| Reading | a fast scan: README, entry points, brand tokens and logo | all of `steps/read.md`, with brand extraction | all of it, plus local decision records, eval reports, the full local git history (never GitHub issues or PR comments), and a `--ref` analysis when given |
+| Look | the archetype that fits the project's domain, brand colors mapped in | an archetype matched to the domain and brand, tuned, with the originality check | two fitting directions compared; one archetype-appropriate motif (a hairline editorial grid, clean hardware framing, terminal chrome, a kinetic type rhythm, a HUD frame; dither only for `brutalist-pixel`) woven through intro, transitions and outro |
+| Captures | 3 to 6 clean proof captures | 6 to 20 | up to 60, desktop and mobile widths, staged the archetype's way (for example a `wall.js` wall for `hardware-clean`, terminal chrome for `terminal-noir`, an editorial grid crop for `swiss-editorial`) |
+| Sound | one composed genre | genre + variant and voice + style paired with the archetype | written for the cut: hits on every scene change, a riser into the drop |
+| Pacing | the archetype's default curve | varied shot lengths, never uniform | tight beat-locked cuts: ~0.8 s slams, ~1.8 s proof beats, one held result |
+| Checks | one stills sheet through the full gate | stills of every scene and transition, the full gate with `--audit`, a partial render of the peak | the full gate, then **2 visual critique passes** with `stills.cjs` (each names and fixes the 3 weakest frames) before the final render |
 | Voice requests | at most 1 | at most 1 per video | at most 1 per video, or per chapter |
 | Typical time | 10 to 20 min | 30 to 60 min | 1 to 2 hours |
 

@@ -1,15 +1,18 @@
-"""Build skills/pitch/assets/sfx/: a small, curated sound-effect set (27 files, under 1.5 MB).
+"""Build skills/pitch/assets/sfx/: a small, curated sound-effect set (33 files, under 1.5 MB).
 
 Usage (maintainers only; users never need this):
-  uv run --no-project --with numpy python tools/build_sfx.py --kenney-dir <folder>
+  uv run --no-project --with numpy python tools/build_sfx.py --kenney-dir <folder>   rebuild everything
+  uv run --no-project --with numpy python tools/build_sfx.py --synth-only            add synthesized sounds that
+                                                                                      aren't there yet (no packs needed,
+                                                                                      existing files untouched)
 
 - 19 sounds are picked from Kenney's CC0 sound packs and renamed by role. Kenney (https://kenney.nl) releases
   them under CC0: free for any use, redistribution allowed, no credit required. To rebuild, download these
   packs from kenney.nl ("Interface Sounds", "UI Audio", "Impact Sounds", "Casino Audio"), and put their
   sound files in <folder> under one subfolder per pack: interface/, ui/, impact/, casino/
   (e.g. <folder>/impact/impactPunch_heavy_002.ogg).
-- 8 sounds (whooshes, risers, a reverse swell, a sub drop, a downlifter, a key click) are synthesized here
-  from noise and sine sweeps. They are original to Pitch and released under CC0 like the rest.
+- 14 sounds (whooshes, risers, a reverse swell, a sub drop, a downlifter, key and cursor clicks, a dither
+  dissolve, a polarity snap, a UI pop) are synthesized here from noise, impulses and sine sweeps. They are original to Pitch and released under CC0 like the rest.
 Every file: mono, 48 kHz, Opus 64 kb/s, 5 ms fades, peak at -1 dBFS; recorded sounds have leading silence trimmed.
 """
 
@@ -57,6 +60,12 @@ SYNTH = {
     "sub-drop": "sub boom (1.6 s): under the drop or the logo",
     "downlifter": "downlifter (1.5 s): after the peak, into a calm scene",
     "key": "keyboard key click: typing (vary the timing and gain, reuse freely)",
+    "key-mech": "mechanical key tap, down and up: typing in a URL bar or terminal close-ups",
+    "cursor-click": "tiny crisp cursor click: a pointer clicking a CTA (pair with a ripple)",
+    "dither-dissolve": "pixel/dither dissolve crackle (0.8 s): dissolve wipes, pixel transitions",
+    "swoosh-crisp": "short bright swoosh (0.3 s): card flips, quick editorial slides",
+    "polarity-snap": "hard snap with a low thump: polarity/color flips, hard cuts",
+    "ui-pop": "round bubble pop: badges, counters, small UI items appearing",
 }
 
 
@@ -113,6 +122,41 @@ def synth(name: str) -> np.ndarray:
         click = sweep_filter(noise(n, 7), 4200, 2600, q=3) * np.exp(-t * 90)
         thock = np.sin(2 * np.pi * 180 * t) * np.exp(-t * 60) * 0.5
         return click + thock
+    if name == "key-mech":
+        n = int(0.16 * SR)
+        t = np.arange(n) / SR
+        down = sweep_filter(noise(n, 8), 3600, 2800, q=4) * np.exp(-t * 120) + np.sin(2 * np.pi * 150 * t) * np.exp(-t * 45) * 0.6
+        up = np.zeros(n)
+        k = int(0.07 * SR)
+        up[k:] = sweep_filter(noise(n - k, 9), 5000, 4200, q=4) * np.exp(-t[: n - k] * 160) * 0.45
+        return down + up
+    if name == "cursor-click":
+        n = int(0.05 * SR)
+        t = np.arange(n) / SR
+        return sweep_filter(noise(n, 10), 4200, 3800, q=4) * np.exp(-t * 150) + np.sin(2 * np.pi * 900 * t) * np.exp(-t * 120) * 0.6
+    if name == "dither-dissolve":
+        n = int(0.8 * SR)
+        p = np.arange(n) / n
+        rng = np.random.default_rng(11)
+        grains = (rng.random(n) < 0.002 + 0.03 * np.sin(np.pi * p) ** 2).astype(float) * rng.choice([-1.0, 1.0], n)
+        y = sweep_filter(grains, 4500, 1500, q=1.5)
+        return np.round(y / (np.abs(y).max() + 1e-9) * 6) / 6 * np.sin(np.pi * p) ** 0.5  # 3-bit steps: the dither grit
+    if name == "swoosh-crisp":
+        n = int(0.3 * SR)
+        p = np.arange(n) / n
+        return sweep_filter(noise(n, 12), 1500, 7000, q=3) * np.sin(np.pi * p ** 0.5) ** 3
+    if name == "polarity-snap":
+        n = int(0.25 * SR)
+        t = np.arange(n) / SR
+        snap = sweep_filter(noise(n, 13), 3000, 2000, q=2) * np.exp(-t * 300)
+        tone = np.sin(2 * np.pi * np.cumsum(300 + 900 * np.exp(-t * 60)) / SR) * np.exp(-t * 30) * 0.5
+        thump = -np.sin(2 * np.pi * 60 * t) * np.exp(-t * 18) * 0.7  # flipped polarity under the snap
+        return snap + tone + thump
+    if name == "ui-pop":
+        n = int(0.12 * SR)
+        t = np.arange(n) / SR
+        f = 900 - 500 * np.exp(-t * 90)
+        return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.minimum(1, t / 0.002) * np.exp(-t * 40)
     if name == "downlifter":
         n = int(1.5 * SR)
         t = np.arange(n) / n
@@ -142,7 +186,26 @@ def encode(src: Path, dst: Path, trim: bool = True) -> None:
                     "-c:a", "libopus", "-b:a", "64k", str(dst)], check=True)
 
 
+def synth_only() -> None:
+    """Add the synthesized sounds that aren't built yet; Kenney files and existing sounds stay as they are."""
+    index = json.loads((OUT / "index.json").read_text())
+    new = [n for n in SYNTH if not (OUT / f"{n}.ogg").exists()]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in new:
+            wav = Path(tmp) / f"{name}.wav"
+            write_wav(synth(name), wav)
+            encode(wav, OUT / f"{name}.ogg", trim=False)
+            index[name] = {"use": SYNTH[name], "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+                           "seconds": round(float(subprocess.run(
+                               ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(OUT / f"{name}.ogg")],
+                               capture_output=True, text=True).stdout), 2)}
+    (OUT / "index.json").write_text(json.dumps(index, indent=1) + "\n")
+    print(f"added {len(new)} sounds ({', '.join(new) or 'none missing'}); {len(index)} in the index")
+
+
 def main() -> None:
+    if "--synth-only" in sys.argv:
+        return synth_only()
     if "--kenney-dir" not in sys.argv:
         sys.exit("usage: build_sfx.py --kenney-dir <folder with interface/, ui/, impact/, casino/ from kenney.nl>")
     kenney = Path(sys.argv[sys.argv.index("--kenney-dir") + 1]).expanduser()

@@ -6,8 +6,10 @@
 2. **Alignment:** each headline and its subtitle share one horizontal axis; no subtext shifted right or left.
 3. **Proof quality:** the proof shot shows real product output or behavior, not a directory listing (`ls`, `tree`).
 4. **Ending:** the last two scenes look different; no title or brand card followed by another.
+5. **Anti-slop:** the `--audit` run is clean (or each flag is explained in the plan), and nothing on the banlists in `steps/design.md` and `steps/plan.md` made it in.
+6. **Fonts:** `stills.cjs` printed no `FONT FALLBACK` line, unless the fallback is the stack's intended font.
 
-If any check fails, fix the HTML/CSS or re-capture, re-run `stills.cjs`, and check again. Run `render.cjs` only when all four pass.
+If any check fails, fix the HTML/CSS or re-capture, re-run `stills.cjs`, and check again. Run `render.cjs` only when all of them pass.
 
 ## Run it
 

@@ -1,8 +1,8 @@
 # Sound effects
 
-Pitch ships 27 small sounds in `$SK/assets/sfx/` (167 KB in total). All of them are CC0, so they need no credit and can't cause copyright claims:
+Pitch ships 33 small sounds in `$SK/assets/sfx/` (about 190 KB in total). All of them are CC0, so they need no credit and can't cause copyright claims:
 - 19 recorded sounds picked from Kenney's packs;
-- 8 sounds synthesized for Pitch (whooshes, risers, swells, drops, a key click).
+- 14 sounds synthesized for Pitch (whooshes, a crisp swoosh, risers, swells, drops, key and cursor clicks, a dither dissolve, a polarity snap, a UI pop).
 
 `assets/sfx/index.json` lists every sound with its length and what it's for. Place a sound in `scene.js` with:
 
@@ -16,17 +16,19 @@ sfx("whoosh-short", b(8) - 0.2);     // name, time in seconds, optional gain (de
 
 | Moment | Sounds |
 |---|---|
-| A cut or whip pan | `whoosh-short` (start it 0.15 to 0.25 s before the cut) |
+| A cut or whip pan | `whoosh-short` (start it 0.15 to 0.25 s before the cut), `swoosh-crisp` for quick editorial slides and card flips |
+| A pixel or dither dissolve | `dither-dissolve` (spans the wipe) |
+| A polarity or color flip, a hard cut | `polarity-snap` |
 | A big camera move, cube, flip | `whoosh-long` |
 | Building into a drop or reveal | `riser-2s`, `riser-4s` (end exactly on the hit), `reverse-swell` (into a cut) |
 | The drop, the big reveal | `hit-heavy` plus `sub-drop` underneath |
 | Slams, stamps, word hits | `hit-medium`, `slam-plate` |
 | Calm reveals, things settling | `thud-soft` |
-| Cards, words, items appearing | `pop`, `pop-high`, `pop-low`, `tap` (vary them in a list) |
-| A cursor click or button press | `click-ui`, `click-soft` |
+| Cards, words, items appearing | `pop`, `pop-high`, `pop-low`, `tap`, `ui-pop` (vary them in a list; `ui-pop` suits counters and badges) |
+| A cursor click or button press | `click-ui`, `click-soft`, `cursor-click` (tiny and crisp, for a CTA click with a ripple) |
 | Toggles, mode changes | `toggle`, `switch-deep` |
 | Hover, small slides | `hover`, `swish-short` |
-| Typing | `key`: one per typed character or every second one, with tiny timing variation |
+| Typing | `key` or `key-mech` (louder, down-and-up): one per typed character or every second one, with tiny timing variation |
 | Success, done, a milestone | `ding`, `sparkle`, `bell-hit` (good on the end card) |
 | Errors, the problem scene | `error-buzz`, `glitch` |
 | After the peak, into calm | `downlifter` |

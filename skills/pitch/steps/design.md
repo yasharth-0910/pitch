@@ -24,7 +24,7 @@ Write the reason in `## Design` ("terminal-noir: a CLI for secrets scanning, bra
 
 ## With a reference
 
-Look at `$OUT/work/ref/ref-sheet.png` and the palette in `ref-style.json`. Borrow the feel: contrast, density, how much of the frame the type takes, framing, color temperature. The project's own colors and fonts still win. Take a reference color only where the project has none, and never reproduce another product's look, logo or layout. Note in `## Design` what came from the reference.
+Look at `$WORK/ref/ref-sheet.png` and the palette in `ref-style.json`. Borrow the feel: contrast, density, how much of the frame the type takes, framing, color temperature. The project's own colors and fonts still win. Take a reference color only where the project has none, and never reproduce another product's look, logo or layout. Note in `## Design` what came from the reference.
 
 ## The 6 visual archetypes
 
@@ -57,7 +57,7 @@ These read as AI-made templates. Never ship them, whatever the motion level:
 - the same layout in two consecutive scenes;
 - the older defaults below (cream + serif + terracotta, near-black + one neon, decorative gradient washes...).
 
-`stills.cjs --audit` checks contrast, emptiness, repeated layouts, purple glow and uniform pacing (`steps/check.md`).
+`stills.cjs --audit` checks contrast, emptiness, repeated layouts, purple glow and uniform pacing, plus clipped edges, cut-off text and an undersized hero (`steps/check.md`). Design for it: size the hero to the frame, and mark intended bleed with `data-pitch-bleed="true"` and an intentionally sparse card with `data-pitch-minimal="true"` (`steps/build.md`).
 
 ## `short` layout floor (1080x1920, hard rules)
 

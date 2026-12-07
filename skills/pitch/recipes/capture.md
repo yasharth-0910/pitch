@@ -18,9 +18,9 @@
 2. **Data.** If it needs a database or services, use `docker compose up` when the repo has one, plus its seed or fixture data. Otherwise ask.
    - For logins, use a test account the project seeds or the user gives for this local app, never real credentials.
    - Fill anything about people with demo data.
-3. **Write `$OUT/work/shots.json`** for each flow (entry, key action, result): `url`, `steps` (JS run in the page: set values, click, dispatch events), `wait`, `out`.
+3. **Write `$WORK/shots.json`** for each flow (entry, key action, result): `url`, `steps` (JS run in the page: set values, click, dispatch events), `wait`, `out`.
    - Capture at 1440x900; at 430x932 too if the mobile layout is worth showing in a `short`.
-4. **Capture:** `$E $SK/scripts/capture.cjs $OUT/work/shots.json`. Each shot gets a fresh, in-memory browser session (no carried-over storage). Raise `"wait"` for pages that fade content in. Use `"read"` to save values shown on the page to `captures.json`, so any fact on screen can be checked.
+4. **Capture:** `$E $SK/scripts/capture.cjs $WORK/shots.json`. Each shot gets a fresh, in-memory browser session (no carried-over storage). Raise `"wait"` for pages that fade content in. Use `"read"` to save values shown on the page to `captures.json`, so any fact on screen can be checked.
    - A skipped shot names a pattern (key, token, email, phone). Switch to demo data. Use `"allow"` only after the user confirms the value is fake.
    - Pages that aren't local are refused unless the user adds their own staging host to `"allow_hosts"` and `--allow-remote` is passed on the command line.
    - Hide dev-server overlays (like the Next.js dev badge) and scrollbars: add this as the last step of each shot, then check the screenshot.
@@ -35,7 +35,7 @@ Build it if it's a generator (Hugo, Astro, Jekyll...), serve the output folder o
 
 1. **Pick 2 to 4 real commands** that show the value (from README, `--help`, examples, tests). Never `ls`, `tree`, `find` or other file listings (see "Proof shots" in `steps/capture.md`).
 2. **Make a sandbox:** a temp folder with sample input. Use the repo's own fixtures or tiny files you write, never the user's real data.
-3. **Write `$OUT/work/session.json`** (`cwd`, `cols`, `rows`, `steps`) and run `python3 $SK/scripts/term.py $OUT/work/session.json`.
+3. **Write `$WORK/session.json`** (`cwd`, `cols`, `rows`, `steps`) and run `python3 $SK/scripts/term.py $WORK/session.json`.
    - Risky commands are refused. Output that looks like a secret or personal data drops the step.
 4. **Play it back** with `$SK/blocks/terminal.js`: style the terminal in the design pass, then add a typing speed, prompt and palette.
 5. **Long outputs:** cut to the lines that matter, by recording a narrower command rather than editing the output.
@@ -43,11 +43,11 @@ Build it if it's a generator (Hugo, Astro, Jekyll...), serve the output folder o
 ### Running a CLI or library from source
 
 Many repos can't run as cloned: data files generated at build time, a package that has to be installed, a compiled extension.
-1. **Copy, don't touch:** make a sandbox copy in `$OUT/work/sandbox/` (or a temp folder) and build or prepare it there.
-2. **Python:** `uv run --no-project --python <absolute path to python3> --with <dep> ...` with `PYTHONPATH=<sandbox>`; read dependencies from `pyproject.toml` or `setup.py`. Put any shims in `$OUT/work/bin/` and add `"path": ["bin"]` to `session.json`; never name a shim `python` while calling uv from it.
+1. **Copy, don't touch:** make a sandbox copy in `$WORK/sandbox/` (or a temp folder) and build or prepare it there.
+2. **Python:** `uv run --no-project --python <absolute path to python3> --with <dep> ...` with `PYTHONPATH=<sandbox>`; read dependencies from `pyproject.toml` or `setup.py`. Put any shims in `$WORK/bin/` and add `"path": ["bin"]` to `session.json`; never name a shim `python` while calling uv from it.
 3. **Node:** `npm ci` or `npm install` only in the sandbox copy, with the user's OK.
 4. **Compiled (Rust, Go, C):** build in the sandbox if the toolchain is installed; otherwise ask the user for a built binary or fall to rung 2 of the ladder.
-5. **Then** record as below. At the end, `git status` in the project must show only `demo-output/`.
+5. **Then** record as below. At the end, `git status` in the project must show nothing but `demo-output/`.
 
 ### Library, SDK, framework
 

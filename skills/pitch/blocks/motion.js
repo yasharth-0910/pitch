@@ -180,6 +180,7 @@
       tl.fromTo(sel, { clipPath: from, opacity: 1 }, { clipPath: "inset(0 0% 0 0%)", duration: dur, ease, immediateRender: false }, at);
     },
     marquee(tl, sel, from, to, { speed = 500, dir = -1 } = {}) {
+      gsap.utils.toArray(sel).forEach((el) => (el.dataset.pitchBleed = "true")); // runs off the frame on purpose
       tl.fromTo(sel, { x: 0 }, { x: dir * speed * (to - from), duration: to - from, ease: "none" }, from);
     },
 

@@ -8,13 +8,13 @@ Find the project's type in `recipes/capture.md` and follow its notes. Every type
 4. **Ask the user** for screenshots or a recording, with an exact shot list.
 5. **Tell the story from real code and output.**
 
-**Two strikes, then ask.** If the dev server won't start, or a page is behind a login or keeps failing, try one fix (the documented command, a seeded test account the project ships). On the second failure stop: never loop, never fake the UI. Ask the user for 2 to 4 screenshots or a short screen recording of the exact flows (name them), saved into `demo-output/byo/`, and carry on with those.
+**Two strikes, then ask.** If the dev server won't start, or a page is behind a login or keeps failing, try one fix (the documented command, a seeded test account the project ships). On the second failure stop: never loop, never fake the UI. Ask the user for 2 to 4 screenshots or a short screen recording of the exact flows (name them), saved into `demo-output/byo/` (move them to `$WORK/byo/` before delivery), and carry on with those.
 
 ## Tools
 
 **Web UI:**
 ```bash
-$E $SK/scripts/capture.cjs $OUT/work/shots.json
+$E $SK/scripts/capture.cjs $WORK/shots.json
 ```
 - localhost and local files only (local files must be inside the project; a remote staging host needs `"allow_hosts"` plus `--allow-remote`, only with the user's OK);
 - click and type steps run before the capture;
@@ -25,14 +25,19 @@ $E $SK/scripts/capture.cjs $OUT/work/shots.json
 
 **CLI or library:**
 ```bash
-python3 $SK/scripts/term.py $OUT/work/session.json
+python3 $SK/scripts/term.py $WORK/session.json
 ```
 - records real commands in a pseudo-terminal, with timing and colors;
 - refuses risky commands;
 - scans the output the same way as screenshots;
-- writes `.rec.js` files that `blocks/terminal.js` plays back in a scene.
+- writes `.rec.js` files that `blocks/terminal.js` plays back in a scene;
+- **redacts by default:** your home folder and virtualenv paths with your username become `~`, and key or token shapes become `<REDACTED>`. Pass `--no-redact` only when the user wants the raw paths on screen.
 
 Run commands in a sandbox copy or a samples folder, never against the user's real data.
+
+## No sudo, no real data
+
+Never run `sudo`. Never change the user's real databases, accounts or production state. When a live run would need elevated rights, credentials or hardware you don't have, run the real CLI or app against **sandboxed sample inputs** in `$WORK`, built from the repo's own test fixtures or builders, and label that footage `sample capture`.
 
 ## Proof shots
 

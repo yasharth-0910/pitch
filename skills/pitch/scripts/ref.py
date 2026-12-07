@@ -1,7 +1,7 @@
 """Analyse a reference the user likes (a video, screenshots, a website or a video link) for look and pacing.
 
 Usage: python3 ref.py <file | folder | URL> [--allow-remote] [--out DIR] [--threshold 0.3]
-Writes into DIR (default demo-output/work/ref/):
+Writes into DIR (default demo-output/work/ref/; pitch passes the project's scratch folder):
   ref-sheet.png   up to 16 keyframes on one contact sheet (look at it, don't copy it)
   ref-style.json  numbers only: duration, cut times, shot lengths, frame size, dominant palette and,
                   when the source has sound, the tempo and an energy curve (via beatgrid.py)
@@ -33,6 +33,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from setup import work_path  # noqa: E402
 from term import inside, safe_env  # noqa: E402  same symlink-aware containment and secret-free env as term.py
 
 VIDEO = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
@@ -259,7 +260,7 @@ def main() -> None:
     opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d  # noqa: E731
     src, remote = a[0], "--allow-remote" in a
     threshold = float(opt("--threshold", 0.3))
-    project = [Path.cwd().resolve()]
+    project = [Path.cwd().resolve(), work_path(Path.cwd()).resolve()]  # the project and its scratch folder
     out = Path(opt("--out", "demo-output/work/ref"))
     if not inside(out, project):
         sys.exit(f"refused: --out {out} is outside the project (symlinks and .. included). Nothing written.")

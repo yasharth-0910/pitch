@@ -13,7 +13,8 @@
 // Frames are piped straight into ffmpeg, never stored, so a 10 minute video needs no extra disk.
 // With `poster`, frame 0 shows the frame at that time (feeds use frame 0 as the thumbnail) and <out>.jpg is written.
 // AAC can overshoot the limiter on loud or sharp sounds, so the encoded file's true peak is measured and, if it is
-// over -1 dB, the audio is encoded again that much quieter (the picture is copied).
+// over -1 dB, the audio is encoded again with a lower ceiling (the picture is copied). With music, a result outside
+// -16 to -12 LUFS is brought to -14 the same way.
 // Fonts: frame 0 waits for document.fonts.ready; any font a text element names first but the page can't use prints a
 // FONT FALLBACK line (the render goes on, but the stills gate treats it as a failure).
 // Needs ffmpeg on PATH. No network: http pages must be on localhost.
@@ -40,11 +41,11 @@ function ffmpegDone(ff) {
   return new Promise((ok, no) => ff.on("close", (code) => (code === 0 ? ok() : no(new Error(`ffmpeg exited with ${code}`)))));
 }
 
-// True peak of a file's audio in dBFS, or null when there is nothing to measure (silence reads -inf).
-function truePeak(file) {
+// Integrated LUFS and true peak (dBFS) of a file's audio; null when there is nothing to measure (silence reads -inf).
+function levels(file) {
   const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vn", "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], { encoding: "utf8" });
-  const m = [...(r.stderr || "").matchAll(/Peak:\s+(-?[\d.]+) dBFS/g)].pop();
-  return m ? Number(m[1]) : null;
+  const last = (re) => { const m = [...(r.stderr || "").matchAll(re)].pop(); return m ? Number(m[1]) : null; };
+  return { lufs: last(/I:\s+(-?[\d.]+) LUFS/g), peak: last(/Peak:\s+(-?[\d.]+) dBFS/g) };
 }
 
 app.whenReady().then(async () => {
@@ -127,20 +128,20 @@ app.whenReady().then(async () => {
     chains.push(`[${k}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${s.gain ?? 0.8},adelay=${ms}|${ms}[m${chains.length}]`);
   }
   // Input 0 is the picture; the sounds are inputs 1 and up.
-  const audio = (db) => chains.length
+  const audio = (gain = 0, limit = 0.89) => chains.length
     ? [...ins, "-filter_complex", chains.join(";") + ";" + chains.map((_, i) => `[m${i}]`).join("") +
         `amix=inputs=${chains.length}:normalize=0:duration=longest,apad,atrim=0:${len.toFixed(3)},` +
-        `afade=t=out:st=${Math.max(0, len - 1.5).toFixed(3)}:d=1.5,alimiter=limit=0.89:level=0,volume=${db.toFixed(2)}dB[aout]`,
+        `afade=t=out:st=${Math.max(0, len - 1.5).toFixed(3)}:d=1.5,volume=${gain.toFixed(2)}dB,alimiter=limit=${limit.toFixed(4)}:level=0,aresample=48000[aout]`,
        "-map", "0:v", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     : [];
   if (audioOnly) {
     if (!fs.existsSync(out)) throw new Error(`--audio-only needs an existing render at ${out}`);
     if (!chains.length) throw new Error("--audio-only: the page has no music and no sound effects");
     const tmp = out.replace(/\.mp4$/, "") + "-audio.mp4";
-    await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(0), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
+    await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
     fs.renameSync(tmp, out);
   }
-  const ff = audioOnly ? null : spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio(0),
+  const ff = audioOnly ? null : spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio(),
     "-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", "-preset", "slow", "-crf", "20",
     "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] });
   const done = audioOnly ? null : ffmpegDone(ff);
@@ -155,14 +156,18 @@ app.whenReady().then(async () => {
     }
   }
   if (!audioOnly) { ff.stdin.end(); await done; }
-  for (let pass = 0, gain = 0; chains.length; pass++) {
-    const peak = truePeak(out);
-    if (peak === null || peak <= -1) break;
-    if (pass === 3) { console.log(`WARNING: audio true peak is still ${peak} dBFS, turn the music or sound effects down`); break; }
-    gain -= peak + 1.2;
-    console.log(`encoded true peak ${peak} dBFS, re-encoding the audio ${(-gain).toFixed(1)} dB lower`);
+  const hasMusic = music && fs.existsSync(music);
+  for (let pass = 0, gain = 0, limit = 0.89; chains.length; pass++) {
+    const { lufs, peak } = levels(out);
+    const loud = hasMusic && lufs !== null && lufs > -50 && (lufs < -16 || lufs > -12); // a near-silent bed is left alone
+    const clips = peak !== null && peak > -1;
+    if (!loud && !clips) break;
+    if (pass === 4) { console.log(`WARNING: audio is still at ${lufs} LUFS, true peak ${peak} dBFS: turn the music or sound effects down, or pick another track`); break; }
+    if (loud) gain += -14 - lufs;
+    if (clips) limit = Math.max(0.0625, limit * 10 ** (-(peak + 1.2) / 20));
+    console.log(`encoded audio at ${lufs} LUFS, true peak ${peak} dBFS: re-encoding (gain ${gain.toFixed(1)} dB, ceiling ${limit.toFixed(2)})`);
     const tmp = out.replace(/\.mp4$/, "") + "-peak.mp4";
-    await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(gain), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
+    await ffmpegDone(spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", out, ...audio(gain, limit), "-c:v", "copy", "-movflags", "+faststart", tmp], { stdio: ["ignore", "inherit", "inherit"] }));
     fs.renameSync(tmp, out);
   }
   console.log(audioOnly ? `wrote ${out} (new audio, picture copied)` : `wrote ${out} (${n} frames, ${(n / cfg.fps).toFixed(2)} s)`);

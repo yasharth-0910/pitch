@@ -40,6 +40,7 @@
       const win = mk("pol-n"), stack = mk("pol-stack"), prev = mk("pol-prev"), cur = mk("pol-cur");
       for (const s of [prev, cur]) Object.assign(s.style, { display: "block", height: "1.15em" });
       Object.assign(win.style, { display: "inline-block", overflow: "hidden", height: "1.15em", verticalAlign: "bottom", lineHeight: "1.15em" });
+      win.dataset.pitchBleed = "true"; // the hidden previous number is meant to be clipped
       Object.assign(stack.style, { display: "flex", flexDirection: "column" });
       stack.append(prev, cur);
       win.append(stack);

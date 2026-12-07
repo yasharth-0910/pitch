@@ -6,7 +6,7 @@
 
 const CONFIG = {
   width: 1080, height: 1920, fps: 30,          // Short: 1080x1920. YouTube: 1920x1080.
-  out: "../../short.mp4",                       // relative to this page
+  out: "../../short.mp4",                       // pitch sets the absolute path in demo-output/ (steps/build.md)
   music: "music.m4a", audioFrom: 0,             // beatgrid.py --drop-at gives audioFrom; null music = silent
   bpm: 120,                                     // from beatgrid.py (or your synth); every cut sits on b(n)
   poster: 9.5,                                  // a settled, strongest frame; becomes frame 0 and the .jpg

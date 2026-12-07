@@ -1,6 +1,6 @@
 """Record real terminal sessions of a CLI for terminal scenes (blocks/terminal.js plays them back).
 
-Usage: python3 term.py <session.json>
+Usage: python3 term.py <session.json> [--no-redact]
 session.json:
   { "cwd": ".", "cols": 96, "rows": 26, "env": {"NO_COLOR": ""}, "path": ["bin"],
     "steps": [ {"cmd": "mytool --help", "timeout": 20},
@@ -18,12 +18,15 @@ Safety:
   Values the session lists under "env" are passed as written.
 - "cwd", "path" and "out" must resolve (symlinks and .. included) inside the project (the folder term.py is run
   from) or the session.json folder; "cwd" may also be inside the system temp folder (a sandbox copy).
+- Before anything is saved, your home folder (and virtualenv paths naming you) becomes ~, and common key and token
+  shapes become <REDACTED>. --no-redact keeps the raw text (the scan below still applies).
 - Output is scanned with scan.json; a match drops that step from the recording and names the pattern
   (never the value). "allow": [...] lets a checked fake value through.
 """
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import re
@@ -65,6 +68,50 @@ def scan(text: str, allow: list[str]) -> list[str]:
         if name not in allow and re.search(p, text):
             hits.append(name)
     return hits
+
+
+TOKENS = re.compile(
+    r"\bAIza[0-9A-Za-z_-]{20,}|\bAQ\.[0-9A-Za-z._-]{20,}|\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|"
+    r"(?<=Bearer )[A-Za-z0-9._-]{20,}"
+)
+
+
+def redactions(text: str, user: str, home: str) -> list[tuple[int, int, str]]:
+    """(start, end, replacement) for home paths, virtualenv paths naming the user, and key shapes; no overlaps."""
+    found = [(m.start(), m.end(), "<REDACTED>") for m in TOKENS.finditer(text)]
+    homes = [re.escape(h) for h in {home, os.path.realpath(home)} if len(h) > 3]
+    if user:
+        u = re.escape(user)
+        homes.append(rf"(?:/Users/|/home/|[A-Za-z]:[\\/]Users[\\/]){u}")
+        for m in re.finditer(r"""(?:[A-Za-z]:)?[\\/][^\s'"():]+""", text):  # a venv outside home, named after the user
+            seg = re.search(rf"^.*?{u}[^\\/]*(?=[\\/])", m.group(), re.IGNORECASE)
+            if seg and re.search(r"venv|virtualenv|site-packages|conda", m.group(), re.IGNORECASE):
+                found.append((m.start(), m.start() + seg.end(), "~"))
+    if homes:
+        found += [(m.start(), m.end(), "~") for m in re.finditer(rf"(?:{'|'.join(homes)})(?![\w-]|\.\w)", text)]
+    out, last = [], 0
+    for a, b, new in sorted(found, key=lambda f: (f[0], -f[1])):
+        if a >= last:
+            out.append((a, b, new))
+            last = b
+    return out
+
+
+def redact(chunks: list[str], user: str, home: str) -> list[str]:
+    """Redact across chunk borders: a path or key split between two reads is still caught.
+    ponytail: a color code in the middle of a key or path would hide it; scan.json still looks afterwards."""
+    spans = redactions("".join(chunks), user, home)
+    out, pos = [], 0
+    for chunk in chunks:
+        end, cur, piece = pos + len(chunk), pos, ""
+        for a, b, new in spans:
+            if b <= pos or a >= end:
+                continue
+            piece += chunk[cur - pos : max(a, pos) - pos] + (new if a >= pos else "")
+            cur = min(b, end)
+        out.append(piece + chunk[cur - pos :])
+        pos = end
+    return out
 
 
 def run_pty(cmd: str, cwd: Path, env: dict, cols: int, rows: int, timeout: float) -> tuple[list[list], int]:
@@ -120,7 +167,12 @@ def main() -> None:
     if {"-h", "--help"} & set(sys.argv[1:]):
         print(__doc__)
         sys.exit(0)
-    spec_path = Path(sys.argv[1]).resolve()
+    raw = "--no-redact" in sys.argv
+    spec_path = Path(next(a for a in sys.argv[1:] if not a.startswith("--"))).resolve()
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):
+        user = ""
     spec = json.loads(spec_path.read_text())
     base = spec_path.parent
     cwd = (base / spec.get("cwd", ".")).resolve()
@@ -138,7 +190,7 @@ def main() -> None:
     for step in spec["steps"]:
         cmd = step["cmd"]
         if RISKY.search(cmd) and not step.get("checked"):
-            print(f"refused: `{cmd}` looks destructive or outward-facing. Ask the user; if they agree, add \"checked\": true.")
+            print(f"refused: `{cmd if raw else redact([cmd], user, str(Path.home()))[0]}` looks destructive or outward-facing. Ask the user; if they agree, add \"checked\": true.")
             continue
         try:
             if os.name == "posix":
@@ -146,9 +198,13 @@ def main() -> None:
             else:
                 events, code = run_plain(cmd, cwd, env, step.get("timeout", 30))
         except FileNotFoundError as e:
-            print(f"failed: `{cmd}`: {e}")
+            print(f"failed: `{cmd if raw else redact([cmd], user, str(Path.home()))[0]}`: {e}")
             continue
-        hits = scan(cmd + "\n" + "".join(t for _, t in events), step.get("allow", []))
+        if not raw:
+            home = str(Path.home())
+            cmd = redact([cmd], user, home)[0]
+            events = [[t, c] for (t, _), c in zip(events, redact([c for _, c in events], user, home))]
+        hits = scan((cmd + "\n" + "".join(t for _, t in events)).replace("<REDACTED>", ""), step.get("allow", []))
         if hits:
             print(f"dropped: `{shlex.split(cmd)[0]} ...` printed something that looks like {', '.join(hits)}. Use sample data, or add \"allow\" once the user confirms it is fake.")
             continue

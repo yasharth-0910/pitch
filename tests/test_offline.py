@@ -145,7 +145,7 @@ class Base(unittest.TestCase):
         e = {**os.environ, "XDG_CONFIG_HOME": str(self.tmp / "cfg"), "PITCH_STATE": str(self.state), "VOICESTUDIO_URL": f"http://127.0.0.1:{self.port}/elevenlabs",
              "PITCH_TEST_GEMINI_API": f"http://127.0.0.1:{self.port}", "GEMINI_API_KEY": "test-key-not-real",
              "PITCH_TEST_ELEVENLABS_URL": f"http://127.0.0.1:{self.port}", "ELEVENLABS_API_KEY": "test-el-key-not-real", **env}
-        return subprocess.run([sys.executable, str(SCRIPTS / "voice.py"), *args], capture_output=True, text=True, env=e)
+        return subprocess.run([sys.executable, str(SCRIPTS / "voice.py"), *args], capture_output=True, text=True, env=e, cwd=self.tmp, stdin=subprocess.DEVNULL)
 
 
 class VoiceTests(Base):
@@ -240,9 +240,11 @@ class VoiceTests(Base):
         self.assertIn("fakevoice01", r.stdout)
         r = subprocess.run([sys.executable, str(SCRIPTS / "voice.py"), "try", "Hello there friend.", "--provider", "voicestudio", "--voice", "fakevoice01"],
                            capture_output=True, text=True, cwd=self.tmp,
-                           env={**os.environ, "PITCH_STATE": str(self.state), "VOICESTUDIO_URL": f"http://127.0.0.1:{self.port}/elevenlabs"})
+                           env={**os.environ, "PITCH_STATE": str(self.state), "XDG_CACHE_HOME": str(self.tmp / "cache"),
+                                "VOICESTUDIO_URL": f"http://127.0.0.1:{self.port}/elevenlabs"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue((self.tmp / "demo-output" / "voice-tries" / "voicestudio-fakevoice01.wav").exists())
+        self.assertEqual(len(list((self.tmp / "cache" / "pitch" / "work").glob("*/voice-tries/voicestudio-fakevoice01.wav"))), 1)
+        self.assertFalse((self.tmp / "demo-output").exists())  # tries never land in the project
 
     def test_captions_from_voice_word_times(self):
         s = self.script()
@@ -310,6 +312,7 @@ class ToolTests(Base):
 
     def test_subtitles_and_mix(self):
         s = self.script()
+        s.write_text(json.dumps({**json.loads(s.read_text()), "holds": [[6.0, 10.3]]}))  # the lines are 5 s apart on purpose
         self.run_voice("speak", str(s), "--provider", "voicestudio")
         r = subprocess.run([sys.executable, str(SCRIPTS / "subtitles.py"), str(s)], capture_output=True, text=True)
         srt = (self.tmp / "short.srt").read_text()
@@ -915,11 +918,11 @@ class BlockTests(unittest.TestCase):
     def test_stills_audit_and_font_fallback(self):
         self.need_runtime()
         (self.tmp / "p.html").write_text("""<!doctype html><html><body style="margin:0;background:#000">
-<div id="s" style="position:absolute;inset:0;display:grid;place-content:center;font:700 60px 'NoSuchFontXyz', sans-serif"></div>
+<div id="s" style="position:absolute;inset:0;display:grid;place-content:center;font:700 90px 'NoSuchFontXyz', sans-serif"></div>
 <script src="gsap.min.js"></script><script>
 const s = document.getElementById("s"), scenes = [["#f2f0ea", "#121417", "One"], ["#f2f0ea", "#121417", "One"], ["#777", "#7a7a7a", "Two"], ["#121417", "#f2f0ea", "Three"]];
 const show = (t) => { const k = Math.min(3, Math.floor(t)); s.style.background = scenes[k][0]; s.style.color = scenes[k][1]; s.textContent = scenes[k][2]; };
-window.__render = { width: 320, height: 180, fps: 10, out: "o.mp4" }; window.__duration = 4; window.__ready = Promise.resolve(true);
+window.__render = { width: 640, height: 360, fps: 10, out: "o.mp4" }; window.__duration = 4; window.__ready = Promise.resolve(true);
 window.__seek = (t) => { show(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
 </script></body></html>""")
         r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "p.html"), str(self.tmp / "st"), "0.5", "1.5", "2.5", "3.5", "--audit"],
@@ -1169,8 +1172,9 @@ class V031VoiceTests(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), str(self.cfg()))  # only the path
         text = self.cfg().read_text()
-        self.assertIn("# GEMINI_API_KEY=", text)
-        self.assertIn("# ELEVENLABS_API_KEY=", text)
+        self.assertIn("\nGEMINI_API_KEY=\n", text)  # uncommented, so pasting after the = is enough
+        self.assertIn("\nELEVENLABS_API_KEY=\n", text)
+        self.assertNotIn("# GEMINI_API_KEY", text)
         if os.name == "posix":
             self.assertEqual(self.cfg().stat().st_mode & 0o777, 0o600)
             self.assertEqual(self.cfg().parent.stat().st_mode & 0o777, 0o700)
@@ -1377,6 +1381,458 @@ class RenderTest(unittest.TestCase):
             self.skipTest("runtime not installed (setup.py --install)")
         r = subprocess.run([sys.executable, str(SCRIPTS / "setup.py"), "--test"], capture_output=True, text=True, timeout=300)
         self.assertRegex(r.stdout, r"test render: .*\(60 frames, expected 60\)", r.stdout[-2000:] + r.stderr[-2000:])
+
+
+def load_script_module(name: str):
+    sys.path.insert(0, str(SCRIPTS))
+    return __import__(name)
+
+
+def run_script(name: str, *args, cwd=None, env=None, stdin=None) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCRIPTS / name), *map(str, args)], capture_output=True, text=True, cwd=cwd,
+                          env={**os.environ, **(env or {})}, input=stdin)
+
+
+def make_video(path: Path, seconds: float = 6, size: str = "320x180", audio: str | None = "loudnorm=I=-14:TP=-2") -> Path:
+    cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c=gray:s={size}:d={seconds}:r=30"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", f"sine=f=440:d={seconds}:r=48000", "-af", audio, "-ar", "48000", "-ac", "2", "-c:a", "aac"]
+    subprocess.run([*cmd, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)], check=True)
+    return path
+
+
+class V032KeyTests(Base):
+    """v0.3.2: commented-key warning, read-only ./.env, --set-key."""
+
+    def cfg(self, text: str | None = None) -> Path:
+        f = self.tmp / "cfg" / "pitch" / ".env"
+        if text is not None:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+        return f
+
+    def probe(self, **env) -> tuple[dict, str]:
+        r = self.run_voice("--probe", **{"GEMINI_API_KEY": "", "ELEVENLABS_API_KEY": "", **env})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout), r.stdout + r.stderr
+
+    def test_commented_key_is_reported_without_its_value(self):
+        self.cfg("# GEMINI_API_KEY=AQ.secretvalue1234567890abcdef\n#export ELEVENLABS_API_KEY='sk_hidden_999'\n# VOICESTUDIO_API_KEY=\n")
+        d, out = self.probe()
+        self.assertEqual([c["key"] for c in d["commented_keys"]], ["GEMINI_API_KEY", "ELEVENLABS_API_KEY"])
+        self.assertIn('remove the leading "# "', d["warning"])
+        self.assertFalse(d["gemini"]["key"])
+        for part in ("secretvalue", "AQ.", "sk_hidden", "hidden_999"):
+            self.assertNotIn(part, out)
+        self.cfg("GEMINI_API_KEY=\nELEVENLABS_API_KEY=   \n")
+        d, _ = self.probe(GEMINI_API_KEY="   ")
+        self.assertEqual(d["commented_keys"], [])
+        self.assertNotIn("warning", d)
+        self.assertFalse(d["gemini"]["key"])  # empty or blank means unset
+        self.assertFalse(d["elevenlabs"]["key"])
+
+    def test_project_env_is_a_read_only_fallback_with_precedence(self):
+        project = self.tmp / ".env"
+        project.write_text("GEMINI_API_KEY=from-project\nELEVENLABS_API_KEY=el-project\n")
+        d, out = self.probe()
+        self.assertEqual((d["gemini"]["key_source"], d["elevenlabs"]["key_source"]), ("project_env", "project_env"))
+        self.assertNotIn("from-project", out)
+        self.cfg("GEMINI_API_KEY=from-global\n")
+        d, _ = self.probe()
+        self.assertEqual((d["gemini"]["key_source"], d["elevenlabs"]["key_source"]), ("global_env", "project_env"))
+        d, _ = self.probe(GEMINI_API_KEY="from-env")
+        self.assertEqual(d["gemini"]["key_source"], "env")
+        self.run_voice("--init-env")
+        self.run_voice("--set-key", "gemini")  # no key on stdin: nothing saved anywhere
+        self.assertEqual(project.read_text(), "GEMINI_API_KEY=from-project\nELEVENLABS_API_KEY=el-project\n")
+        self.cfg().unlink()
+        real = self.tmp / "real.env"
+        project.rename(real)
+        project.symlink_to(real)
+        d, _ = self.probe()
+        self.assertFalse(d["gemini"]["key"])  # a symlinked ./.env is refused
+
+    def test_set_key_saves_0600_and_keeps_other_lines(self):
+        self.cfg("# mine\nOTHER=1\n# GEMINI_API_KEY=old-commented\nexport GEMINI_API_KEY=old\nELEVENLABS_API_KEY=\n")
+        self.cfg().chmod(0o644)
+        e = {**os.environ, "XDG_CONFIG_HOME": str(self.tmp / "cfg")}
+        r = run_script("voice.py", "--set-key", "gemini", cwd=self.tmp, env=e, stdin="brand-new-key-123\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("brand-new-key-123", r.stdout + r.stderr)
+        self.assertEqual(self.cfg().read_text(), "# mine\nOTHER=1\n# GEMINI_API_KEY=old-commented\nGEMINI_API_KEY=brand-new-key-123\nELEVENLABS_API_KEY=\n")
+        if os.name == "posix":
+            self.assertEqual(self.cfg().stat().st_mode & 0o777, 0o600)
+        for bad in ("", "two words"):
+            r = run_script("voice.py", "--set-key", "gemini", cwd=self.tmp, env=e, stdin=bad + "\n")
+            self.assertNotEqual(r.returncode, 0)
+        self.assertNotEqual(run_script("voice.py", "--set-key", "openai", env=e, stdin="x\n").returncode, 0)
+        v = load_script_module("voice")
+        tty = mock.Mock(isatty=lambda: True)
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "cfg2")}), mock.patch.object(v.sys, "stdin", tty), \
+                mock.patch.object(v.getpass, "getpass", return_value="typed-secret") as ask, mock.patch("builtins.print") as out:
+            v.set_key("elevenlabs")
+            ask.assert_called_once()
+            self.assertNotIn("typed-secret", str(out.call_args_list))
+            self.assertIn("ELEVENLABS_API_KEY=typed-secret\n", v.env_file().read_text())
+
+    def test_set_key_refuses_a_symlink(self):
+        real = self.tmp / "elsewhere"
+        real.write_text("KEEP\n")
+        self.cfg("")
+        self.cfg().unlink()
+        self.cfg().symlink_to(real)
+        r = self.run_voice("--set-key", "gemini")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(real.read_text(), "KEEP\n")
+
+
+class V032SyncTests(Base):
+    """v0.3.2: VO-to-scene gate in mix.py, SRT integrity."""
+
+    SCENES = [{"id": "a", "start": 0, "end": 4}, {"id": "b", "start": 4, "end": 8}]
+
+    def problems(self, starts, lengths=(2, 2), scenes=None, holds=(), duration=20, refs=("a", "b")):
+        mix = load_script_module("mix")
+        lines = [{"t": t, **({"scene": r} if r is not None else {})} for t, r in zip(starts, refs)]
+        return " | ".join(mix.sync_problems(lines, list(lengths), duration, self.SCENES if scenes is None else scenes, list(holds)))
+
+    def test_sync_rules(self):
+        self.assertEqual(self.problems((0.3, 4.3)), "")
+        self.assertEqual(self.problems((0.3, 3.92)), "")  # 0.08 s early is inside the tolerance
+        self.assertIn("before scene b", self.problems((0.3, 3.8)))
+        self.assertEqual(self.problems((0.3, 4.3), (2, 3.9)), "")  # 0.2 s over: allowed
+        self.assertIn("past scene b", self.problems((0.3, 4.3), (2, 4.0)))
+        self.assertIn("past scene a", self.problems((0.3, 5.0), (4.2, 2)))
+        self.assertIn("still playing", self.problems((0.3, 1.0), refs=("a", "a")))
+        self.assertIn("dead air", self.problems((0.3, 7.0), (2, 1), scenes=[], refs=(None, None)))
+        self.assertEqual(self.problems((0.3, 7.0), (2, 1), scenes=[], holds=[[2.3, 6.0]], refs=(None, None)), "")
+        self.assertIn("past the end of the video", self.problems((0.3, 4.3), duration=5, scenes=[]))
+        self.assertIn("no scene 'zzz'", self.problems((0.3, 4.3), refs=("a", "zzz")))
+        mix = load_script_module("mix")
+        _, holds = mix.load_scenes({"scenes": [{"start": 2, "end": 7, "hold": True}], "holds": [[9, 10]]})
+        self.assertEqual(sorted(holds), [[2, 7], [9, 10]])
+
+    def voiced(self) -> Path:
+        s = self.tmp / "work" / "short.json"
+        s.parent.mkdir(parents=True)
+        s.write_text(json.dumps({"end": 8, "lines": [{"t": 0.3, "scene": 0, "text": "one two three"}, {"t": 4.3, "scene": 1, "text": "four five six"}]}))
+        vo = s.with_name("short-vo")
+        vo.mkdir()
+        (vo / "00.wav").write_bytes(to_wav(tone(2.0).tobytes()))
+        (vo / "01.wav").write_bytes(to_wav(array.array("h", (x // 6 for x in tone(2.0))).tobytes()))  # a much quieter take
+        return s
+
+    def test_mix_cli_fails_without_writing_then_passes_in_range(self):
+        s, video, out = self.voiced(), make_video(self.tmp / "v.mp4", 8, audio="volume=-12dB"), self.tmp / "o.mp4"
+        scenes = self.tmp / "scenes.json"
+        scenes.write_text(json.dumps([{"start": 0, "end": 1.5}, {"start": 4, "end": 8}]))
+        r = run_script("mix.py", video, s, out, "--scenes", scenes)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("SYNC FAILED", r.stderr)
+        self.assertIn("line 0: ends at 2.30 s", r.stderr)
+        self.assertFalse(out.exists())
+        scenes.write_text(json.dumps({"scenes": [{"start": 0, "end": 4}, {"start": 4, "end": 8}]}))
+        for target in ("youtube", "social"):
+            r = run_script("mix.py", video, s, out, "--scenes", scenes, "--target", target)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            gaps = [float(g) for g in re.findall(r"gap\s+(-?[\d.]+) dB", r.stdout)]
+            self.assertEqual(len(gaps), 2, r.stdout)
+            self.assertTrue(all(9.9 <= g <= 13.1 for g in gaps), r.stdout)  # well inside 9 to 14, never on the edge
+            lufs, peak = load_script_module("mix").levels(out)
+            self.assertTrue(-16 <= lufs <= -12, (lufs, r.stdout))
+            self.assertLessEqual(peak, -1.0, r.stdout)
+
+    def test_srt_integrity(self):
+        subs = load_script_module("subtitles")
+        cue = "1\n00:00:00,500 --> 00:00:02,000\nhi\n\n2\n{}\nbye\n"
+        self.assertEqual(subs.srt_problems(cue.format("00:00:02,000 --> 00:00:03,000"), 3.0), [])
+        self.assertIn("previous cue", subs.srt_problems(cue.format("00:00:01,500 --> 00:00:03,000"))[0])
+        self.assertIn("past the video", subs.srt_problems(cue.format("00:00:02,000 --> 00:00:09,000"), 5.0)[0])
+        self.assertIn("not after its start", subs.srt_problems(cue.format("00:00:04,000 --> 00:00:03,000"))[0])
+        self.assertIn("unreadable", subs.srt_problems(cue.format("0:02 --> 0:03"))[0])
+        self.assertEqual(subs.srt_problems(""), ["no cues found"])
+        s, out = self.voiced(), self.tmp / "s.srt"
+        r = run_script("subtitles.py", s, out, "--duration", "5")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("past the video", r.stderr)
+        self.assertFalse(out.exists())
+        r = run_script("subtitles.py", s, out, "--video", make_video(self.tmp / "v.mp4", 8))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(out.exists())
+
+
+class V032TermTests(unittest.TestCase):
+    """v0.3.2: terminal captures are redacted by default."""
+
+    def record(self, *flags) -> tuple[str, str]:
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        home = tmp / "home" / "zed"
+        home.mkdir(parents=True)
+        gh, gm, aq, sk = "ghp_" + "b" * 36, "AIza" + "c" * 35, "AQ." + "d" * 30, "sk-" + "e" * 30
+        cmds = [f"echo {home}/project/app.py", f"echo token {gh} and {gm}", f"echo 'Authorization: Bearer {'f' * 30}' {aq} {sk}"]
+        (tmp / "s.json").write_text(json.dumps({"cols": 80, "rows": 10, "steps": [{"cmd": c, "allow": ["github_token", "google_api_key", "openai_or_anthropic_key", "password_assignment"]} for c in cmds], "out": "r.rec.json"}))
+        r = run_script("term.py", tmp / "s.json", *flags, cwd=tmp, env={"HOME": str(home)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return (tmp / "r.rec.json").read_text() + (tmp / "r.rec.js").read_text() + r.stdout, str(home)
+
+    def test_home_and_tokens_are_redacted(self):
+        text, home = self.record()
+        self.assertNotIn(home, text)
+        self.assertIn("~/project/app.py", text)
+        for secret in ("ghp_bbbb", "AIzacccc", "AQ.dddd", "sk-eeee", "ffffffffff"):
+            self.assertNotIn(secret, text)
+        self.assertIn("Bearer <REDACTED>", text)
+        self.assertEqual(len(json.loads(text.split("(window.REC")[0])["steps"]), 3)  # redacted, not dropped
+
+    def test_no_redact_keeps_raw_text(self):
+        text, home = self.record("--no-redact")
+        self.assertIn(home, text)
+        self.assertIn("ghp_bbbb", text)
+
+    def test_redaction_spans_chunks_users_and_venvs(self):
+        term = load_script_module("term")
+        got = "".join(term.redact(["see /Use", "rs/zed/x and /home/zed, C:\\Users\\zed\\y ", "sk-" + "a" * 5, "a" * 25 + " end"], "zed", "/Users/zed"))
+        self.assertEqual(got, "see ~/x and ~, ~\\y <REDACTED> end")
+        self.assertEqual(term.redact(["/opt/envs/zed-venv/bin/python"], "zed", "/Users/zed"), ["~/bin/python"])
+        self.assertEqual(term.redact(["/home/zedd/a task-" + "a" * 30], "zed", "/home/zed"), ["/home/zedd/a task-" + "a" * 30])
+
+
+class V032WorkDirTests(unittest.TestCase):
+    """v0.3.2: scratch folders in the cache, never in the project."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-")).resolve()
+        self.env = {"XDG_CACHE_HOME": str(self.tmp / "cache")}
+        self.project = self.tmp / "My Project"
+        self.project.mkdir()
+
+    def setup_py(self, *args):
+        return run_script("setup.py", *args, env=self.env)
+
+    def work(self) -> Path:
+        r = self.setup_py("--work-dir", self.project)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return Path(r.stdout.strip())
+
+    def test_work_dir_is_isolated_private_and_stable(self):
+        d = self.work()
+        self.assertEqual(d.parent, self.tmp / "cache" / "pitch" / "work")
+        self.assertRegex(d.name, r"^My-Project-[0-9a-f]{10}$")
+        self.assertEqual(self.work(), d)
+        self.assertEqual(list(self.project.iterdir()), [])  # nothing written into the project
+        if os.name == "posix":
+            self.assertEqual(d.stat().st_mode & 0o777, 0o700)
+        other = self.tmp / "sub" / "My Project"
+        other.mkdir(parents=True)
+        self.assertNotEqual(Path(self.setup_py("--work-dir", other).stdout.strip()), d)
+        self.assertNotEqual(self.setup_py("--work-dir", self.tmp / "nope").returncode, 0)
+
+    def test_symlinked_scratch_is_refused(self):
+        d = self.work()
+        d.rmdir()
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        d.symlink_to(outside)
+        r = self.setup_py("--work-dir", self.project)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("symlink", r.stderr)
+        (outside / "keep").write_text("x")
+        self.setup_py("--clean-work")
+        self.assertFalse(d.is_symlink())
+        self.assertTrue((outside / "keep").exists())  # removed the link, never followed it
+
+    def test_clean_flags(self):
+        d = self.work()
+        old = self.tmp / "cache" / "pitch" / "runtime-000000000000"
+        old.mkdir()
+        self.setup_py("--clean")
+        self.assertFalse(old.exists())
+        self.assertTrue(d.exists())  # plain --clean never touches scratch
+        old.mkdir()
+        self.setup_py("--clean-work")
+        self.assertFalse(d.exists())
+        self.assertTrue(old.exists())
+        d = self.work()
+        self.setup_py("--clean", "--all")
+        self.assertFalse(d.exists() or old.exists())
+
+    def test_ref_can_write_into_scratch(self):
+        d = self.work()
+        shots = self.project / "shots"
+        shots.mkdir()
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=160x90:d=1", "-frames:v", "1", str(shots / "a.png")], check=True)
+        r = run_script("ref.py", "shots", "--out", d / "ref", cwd=self.project, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((d / "ref" / "ref-style.json").exists())
+
+
+class V032AuditTests(unittest.TestCase):
+    """v0.3.2: DOM geometry audit, contrast calibration, exit codes, --json; render loudness."""
+
+    def setUp(self):
+        self.e = electron()
+        if not self.e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+
+    def audit(self, body: str, *extra: str, css: str = "", render: str = "") -> tuple[int, dict]:
+        (self.tmp / "p.html").write_text(f"""<!doctype html><html><head><style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#101418;color:#f2f0ea;font:700 48px Georgia,serif}}
+div{{box-sizing:border-box}} .a{{position:absolute}} .hero{{position:absolute;left:20px;top:30px;width:280px;height:110px;background:#f2f0ea;color:#101418}} {css}</style></head><body>{body}
+<script>window.__render = {{ width: 640, height: 360, fps: 10, out: "o.mp4" }}; window.__duration = 4; window.__ready = Promise.resolve(true);
+window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));{render}</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "p.html"), str(self.tmp / "st"), "1", "--audit", "--json", *extra],
+                           capture_output=True, text=True, timeout=120)
+        report = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(report, json.loads((self.tmp / "st" / "audit.json").read_text()))
+        return r.returncode, report
+
+    def codes(self, body: str, **kw) -> set[str]:
+        status, report = self.audit(body, **kw)
+        blocking = {i["code"] for f in report["frames"] for i in f["issues"] if i["blocking"]}
+        self.assertEqual(status, 1 if blocking else 0, report)
+        self.assertEqual(report["ok"], not blocking)
+        return blocking
+
+    def test_clean_frame_passes(self):
+        self.assertEqual(self.codes('<div class="hero">Ship it</div>'), set())
+
+    def test_edge_clipping_and_bleed_opt_out(self):
+        badge = '<div class="hero">Ship it</div><div class="a" style="left:270px;top:150px;width:90px;height:20px;background:#e33" {}></div>'
+        self.assertEqual(self.codes(badge.format("")), {"EDGE CLIPPED"})
+        self.assertEqual(self.codes(badge.format('data-pitch-bleed="true"')), set())
+        text = '<div class="hero">Ship it</div><div class="a" style="left:230px;top:140px;white-space:nowrap">runs off the side</div>'
+        self.assertEqual(self.codes(text), {"EDGE CLIPPED"})
+        parked = '<div class="hero">Ship it</div><div class="a" style="left:900px;top:20px">not on screen</div><div class="a" style="left:300px;opacity:0">hidden text here</div>'
+        self.assertEqual(self.codes(parked), set())
+        crop = '<div class="a" style="left:20px;top:20px;width:260px;height:130px;overflow:hidden"><div class="a" style="left:-200px;width:900px;height:130px;background:#f2f0ea"></div></div>'
+        self.assertEqual(self.codes(crop), set())  # a camera crop with no text is not a problem
+
+    def test_clipped_container_text_fails(self):
+        box = '<div class="hero" style="overflow:{}">One<br>Two<br>Three<br>Four</div>'
+        for mode in ("hidden", "auto"):
+            self.assertEqual(self.codes(box.format(mode)), {"TEXT OVERFLOW"}, mode)
+
+    def test_undersized_hero_and_minimal_opt_out(self):
+        small = '<div class="a" style="left:20px;top:20px;font-size:24px" {}>tiny</div>'
+        self.assertEqual(self.codes(small.format("")), {"UNDERSIZED HERO"})
+        self.assertEqual(self.codes(small.format('data-pitch-minimal="true"')), set())
+        speck = '<div class="hero">Ship it</div>'  # frame 0 has content; at 1 s only one small marked word is left
+        later = 'const s = window.__seek; window.__seek = (t) => { if (t >= 0.5) document.body.innerHTML = \'<div class="a" style="left:20px;top:20px;font-size:14px" data-pitch-minimal="true">fin</div>\'; return s(t); };'
+        self.assertEqual(self.codes(speck, render=later), set())  # sparse, but bright on dark: not washed out
+
+    def test_dense_dark_terminal_table_passes_and_washed_out_fails(self):
+        row = "| 0x7f3a | open_file  | /etc/hosts        | allow |  12ms |\n"
+        term = f'<pre class="a" style="left:6px;top:4px;margin:0;font:6px/7px Menlo,monospace;color:#7d8590;border:1px solid #30363d">{row * 22}</pre>'
+        self.assertEqual(self.codes(term, css="body{background:#0d1117}"), set())
+        self.assertIn("LOW CONTRAST", self.codes(term.replace("#7d8590", "#1c2128").replace("#30363d", "#161b22"), css="body{background:#0d1117}"))
+
+    def test_blank_frame_zero_blocks(self):
+        status, report = self.audit('<div class="hero" id="h">Ship it</div>', render='const s = window.__seek; window.__seek = (t) => { document.getElementById("h").style.opacity = t < 0.5 ? 0 : 1; return s(t); };')
+        self.assertEqual(status, 1)
+        self.assertIn("BLANK FRAME 0", [i["code"] for i in report["frames"][0]["issues"]])
+
+    def test_render_brings_quiet_music_into_range(self):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=4:r=48000", "-af", "volume=-12dB", "-ac", "2", str(self.tmp / "m.wav")], check=True)
+        (self.tmp / "p.html").write_text("""<!doctype html><html><body><script>window.__render = { width: 160, height: 90, fps: 10, out: "o.mp4", music: "m.wav" };
+window.__duration = 4; window.__ready = Promise.resolve(true); window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(self.tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        lufs, peak = load_script_module("mix").levels(self.tmp / "o.mp4")
+        self.assertTrue(-16 <= lufs <= -12, (lufs, r.stdout))
+        self.assertLessEqual(peak, -1.0)
+
+
+class V032GateTests(unittest.TestCase):
+    """v0.3.2: gate.py passes only when everything does."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        (self.repo / "README.md").write_text("hi\n")
+        for args in (["init", "-q"], ["add", "README.md"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+        out = self.repo / "demo-output"
+        out.mkdir()
+        self.video = make_video(out / "short.mp4")
+        (out / "short.srt").write_text("1\n00:00:00,300 --> 00:00:02,000\nhi\n")
+        self.scene = self.tmp / "scene" / "scene.html"
+        self.scene.parent.mkdir()
+        self.scene.write_text("<p>x</p>")
+        os.utime(self.scene, (1_000_000, 1_000_000))
+        self.audit = self.tmp / "audit.json"
+        self.report([])
+
+    def report(self, issues):
+        self.audit.write_text(json.dumps({"ok": not any(i["blocking"] for i in issues), "page": str(self.scene), "frames": [{"t": 0, "issues": issues}]}))
+
+    def gate(self, *extra, video=None, size="320x180"):
+        return run_script("gate.py", video or self.video, "--audit", self.audit, "--size", size, "--fps", "30", "--repo", self.repo, *extra)
+
+    def fails(self, name: str, **kw):
+        r = self.gate(*kw.pop("extra", ()), **kw)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"FAIL {name}", r.stdout)
+        return r.stdout
+
+    def test_pass_and_gitignore_note(self):
+        r = self.gate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for name in ("video", "audio", "stills", "srt", "repo"):
+            self.assertIn(f"PASS {name}", r.stdout)
+        self.assertIn('echo "demo-output/" >> .gitignore', r.stdout)
+        self.assertFalse((self.repo / ".gitignore").exists())  # never edited
+        (self.repo / ".git" / "info" / "exclude").write_text("demo-output/\n")
+        self.assertNotIn("echo", self.gate().stdout)
+
+    def test_failures(self):
+        self.fails("video", size="1920x1080")
+        self.fails("video", video=self.tmp / "missing.mp4")
+        (self.tmp / "empty.mp4").write_bytes(b"")
+        self.fails("video", video=self.tmp / "empty.mp4")
+        self.fails("audio", video=make_video(self.tmp / "quiet.mp4", audio="volume=-30dB"))
+        self.report([{"code": "EDGE CLIPPED", "blocking": True, "detail": "div#x"}])
+        self.assertIn("EDGE CLIPPED div#x", self.fails("stills"))
+        self.report([{"code": "SAME LAYOUT", "blocking": False}])
+        self.assertEqual(self.gate().returncode, 0)
+        os.utime(self.scene)
+        os.utime(self.audit, (2_000_000, 2_000_000))
+        self.assertIn("stale", self.fails("stills"))
+        self.audit.unlink()
+        self.fails("stills")
+        self.report([])
+        (self.video.with_suffix(".srt")).write_text("1\n00:00:00,300 --> 00:00:30,000\nhi\n")
+        self.fails("srt")
+        self.video.with_suffix(".srt").unlink()
+        (self.repo / "README.md").write_text("changed\n")
+        self.assertIn("README.md", self.fails("repo"))
+
+    def test_voiced_sync(self):
+        script = self.tmp / "short.json"
+        vo = self.tmp / "short-vo"
+        vo.mkdir()
+        (vo / "00.wav").write_bytes(to_wav(tone(2.0).tobytes()))
+        lines = [{"t": 0.3, "text": "hi"}]
+        script.write_text(json.dumps({"lines": lines, "scenes": [{"start": 0, "end": 6}]}))
+        r = self.gate("--script", script)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS sync", r.stdout)
+        scenes = self.tmp / "scenes.json"
+        scenes.write_text(json.dumps([{"start": 0, "end": 1}]))
+        self.assertIn("past scene", self.fails("sync", extra=("--script", script, "--scenes", scenes)))
+
+
+class V032ManifestTests(unittest.TestCase):
+    def test_versions_and_people(self):
+        load = lambda p: json.loads((ROOT / p).read_text())  # noqa: E731
+        market = load(".claude-plugin/marketplace.json")
+        entry = market["plugins"][0]
+        self.assertEqual(market["owner"]["name"], "Yasharth Singh")
+        for m in (load("plugin.json"), load(".claude-plugin/plugin.json"), load(".codex-plugin/plugin.json"), entry):
+            self.assertEqual(m["version"], "0.3.2")
+            self.assertEqual(m["author"], {"name": "Yasharth Singh", "url": "https://github.com/yasharth-0910"})
+            self.assertEqual(m["homepage"], "https://pitch.yasharth.xyz")
+            self.assertEqual(m["repository"], "https://github.com/yasharth-0910/pitch")
+            self.assertEqual(m["license"], "MIT")
 
 
 if __name__ == "__main__":

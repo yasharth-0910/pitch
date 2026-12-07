@@ -14,6 +14,7 @@
   window.Wall = {
     mount(el, { shots = [], cols = 3, gap = 28, tiltX = 50, tiltZ = -22, depth = -200, drift = 55, sway = 1.2, from = 0, seed = 1, repeat = 3, perspective = 1800 } = {}) {
       Object.assign(el.style, { perspective: perspective + "px", overflow: "hidden" });
+      el.dataset.pitchBleed = "true"; // bleeds past the frame on purpose (stills.cjs --audit)
       const plane = document.createElement("div");
       Object.assign(plane.style, { position: "absolute", left: "-30%", top: "-60%", width: "160%", height: "220%", display: "flex",
         gap: gap + "px", transformStyle: "preserve-3d", transformOrigin: "50% 50%" });

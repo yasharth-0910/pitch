@@ -2,6 +2,8 @@
 
 Skip the voicing part when the video has no voice. Captions still work without one.
 
+**Order matters:** voicing runs right after the script, before scenes are cut (`steps/plan.md`, "Audio first"). By the time you mix, the scenes already fit the clips.
+
 ## Choosing the voice
 
 ```bash
@@ -25,14 +27,14 @@ python3 $SK/scripts/voice.py --list-voices --provider elevenlabs   # curated arc
 
 If only the system voice is available, follow the Voice row rules in `steps/plan.md` (ask once with all six options, never paste or request a key in chat).
 
-Keys live in the user-global file `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\\pitch\\.env` on Windows), or the shell environment. `voice.py --init-env` creates the file. **Never ask for a key in chat**, never write one yourself and never use the project's `.env`. `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.
+Keys live in the user-global file `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\\pitch\\.env` on Windows), or the shell environment. `voice.py --init-env` creates the file and `voice.py --set-key gemini|elevenlabs` saves a key into it (the user runs it, the key is not shown). A `./.env` in the project is read as a fallback and never written. Order: environment, the user-global file, `./.env`, an old skill `.env`. `--probe` says which one each key came from. **Never ask for a key in chat** (if one gets pasted anyway, see `steps/plan.md`). `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.
 
-**To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `demo-output/voice-tries/`. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
+**To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `$WORK/voice-tries/` and prints the path. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
 
 ## Voicing
 
 ```bash
-python3 $SK/scripts/voice.py speak $OUT/work/<type>.json [--provider P] [--voice V] [--style S] [--model M]
+python3 $SK/scripts/voice.py speak $WORK/<type>.json [--provider P] [--voice V] [--style S] [--model M]
 ```
 
 The script's `"voice"`, `"style"` and `"model"` are the defaults; flags override them. Changing any of them re-voices the lines (unchanged lines with the same voice, style and model stay cached).
@@ -49,7 +51,7 @@ The script's `"voice"`, `"style"` and `"model"` are the defaults; flags override
 ## Captions
 
 ```bash
-python3 $SK/scripts/captions.py $OUT/work/<type>.json [--bpm N]
+python3 $SK/scripts/captions.py $WORK/<type>.json [--bpm N]
 ```
 
 It times every word:
@@ -63,13 +65,16 @@ Show them with `blocks/captions.js`, as described in `recipes/captions.md`. Run 
 ## Mixing
 
 ```bash
-python3 $SK/scripts/mix.py $OUT/<type>.mp4 $OUT/work/<type>.json $OUT/<type>-vo.mp4 [--target youtube|social]
+python3 $SK/scripts/mix.py $OUT/<type>.mp4 $WORK/<type>.json $OUT/<type>-vo.mp4 [--scenes scenes.json] [--target youtube|social]
 ```
+
+First it checks sync against the script's `scenes` (or `--scenes`). On `SYNC FAILED` nothing is written: fix the named lines or scene times (re-render if the cuts moved), don't work around it.
 
 It:
 - brings voice and music to the same loudness;
 - dips the music (and sound effects) a fixed amount under each line;
 - normalizes to the target (YouTube -14 LUFS, social -16);
-- keeps true peaks under -1 dB after encoding.
+- trims each line toward the middle of the voice-over-music gap;
+- keeps the file within -16 to -12 LUFS and true peak at -1 dB or under, and fails if it can't.
 
 It prints each line's voice-over-music gap with a verdict (aim 9 to 14 dB). If lines say "music too loud" or "too quiet", change `duck_db` in `config.json` and run it again.

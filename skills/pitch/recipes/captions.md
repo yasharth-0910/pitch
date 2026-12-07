@@ -5,7 +5,7 @@ Captions that follow the voice word by word keep people watching with the sound 
 ## 1. Time the words
 
 ```bash
-python3 $SK/scripts/captions.py $OUT/work/<type>.json [--mode auto|even|beat] [--bpm N] [--per beat|half]
+python3 $SK/scripts/captions.py $WORK/<type>.json [--mode auto|even|beat] [--bpm N] [--per beat|half]
 ```
 
 It writes `<type>-words.js` (`window.WORDS`) and `<type>-words.json` next to the script, and prints which way each line was timed:

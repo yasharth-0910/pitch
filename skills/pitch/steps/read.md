@@ -15,7 +15,7 @@ Read it three ways: as a new user, as an engineer, and as its author.
 
 ## Media the user brings
 
-Screenshots, screen recordings, logos or audio the user mentions or drops in are first-class: copy them into `$OUT/work/byo/`, look at each, and use them as captures (rung 2 of the ladder in `steps/capture.md`) or as the music. Their own files win over anything you would recreate.
+Screenshots, screen recordings, logos or audio the user mentions or drops in are first-class: copy them into `$WORK/byo/`, look at each, and use them as captures (rung 2 of the ladder in `steps/capture.md`) or as the music. Their own files win over anything you would recreate.
 
 Skip build output, lock files, `.git/` internals, `.env*`, keys, credentials and private data. If the user named a focus (a version, a feature), read that change in detail.
 
@@ -24,17 +24,17 @@ Read only local files in the repository. Do not fetch or ingest GitHub issues, p
 ## A reference (`--ref`), when the user gives one
 
 ```bash
-python3 $SK/scripts/ref.py <video | image | folder of screenshots> [--out $OUT/work/ref]
+python3 $SK/scripts/ref.py <video | image | folder of screenshots> [--out $WORK/ref]
 python3 $SK/scripts/ref.py <URL> --allow-remote      # only when the user gave the link and wants it used
 ```
 
 - **Local files** must sit inside the project folder (path containment): put outside recordings or screenshots in `demo-output/` (for example `demo-output/ref/`) first.
 - **Links** are refused without `--allow-remote`. Video sites (YouTube, X, Vimeo, Loom ...) need `yt-dlp` already installed: never install it. Pitch takes at most 90 s / 50 MB into a temp folder. Other pages become 3 sandboxed screenshots.
 - **If it fails** (no `yt-dlp`, a login wall, a private video), don't retry or look for workarounds: ask for a local screen recording or 2 to 4 screenshots.
-- **Output:** `$OUT/work/ref/ref-sheet.png` (look at it) and `ref-style.json`: cut times, shot lengths, frame size, a palette and, with sound, the tempo and an energy curve.
+- **Output:** `$WORK/ref/ref-sheet.png` (look at it) and `ref-style.json`: cut times, shot lengths, frame size, a palette and, with sound, the tempo and an energy curve.
 - **Never** read or copy text from a reference (titles, captions, tweets, page copy), and don't ask the tools for it. A reference informs rhythm and mood only. It is not this project's brand, and nothing from it goes on screen.
 
-## Write `## Vision` in `$OUT/plan.md`
+## Write `## Vision` in `$WORK/plan.md`
 
 - what it is, in one sentence a stranger understands;
 - who it's for, and the moment they hit the problem;

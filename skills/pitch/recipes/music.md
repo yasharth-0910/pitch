@@ -12,7 +12,7 @@ Three ways to score a video, in this order of preference unless the user says ot
 
 ```bash
 uv run --no-project --with numpy python $SK/scripts/compose.py --list
-uv run --no-project --with numpy python $SK/scripts/compose.py --genre house --seconds 22 --drop-at 4 --seed 3 --out $OUT/work/short/music.wav
+uv run --no-project --with numpy python $SK/scripts/compose.py --genre house --seconds 22 --drop-at 4 --seed 3 --out $WORK/short/music.wav
 ```
 
 | Genre | BPM | For |
@@ -45,7 +45,7 @@ How it's built:
 ## A user's track
 
 ```bash
-uv run --no-project --with numpy python $SK/scripts/beatgrid.py <track> --drop-at 4 [--envelope $OUT/work/short/env.js]
+uv run --no-project --with numpy python $SK/scripts/beatgrid.py <track> --drop-at 4 [--envelope $WORK/short/env.js]
 ```
 
 - **Output:** tempo, beat length, the first beat, a bar-by-bar bass chart and up to 3 drop candidates. Pick the drop the structure needs; the user can tell you which one they hear.

@@ -15,15 +15,18 @@ Providers (pick with --provider, or setup.py --voice NAME; "auto" tries them in 
 Commands:
   status                        providers available, Gemini budget left today; sends nothing
   --probe                       one JSON line: every voice option (voicestudio, gemini, elevenlabs, os_tts, user_audio, none)
-                                with ready / needs-setup, plus the env_file path (booleans and names, never a key)
-  --init-env                    create the user-global keys file (below) with commented placeholders if it is missing,
+                                with ready / needs-setup, the env_file path, where each key came from (env, global_env,
+                                project_env, skill_env) and commented_keys (booleans and names, never a key)
+  --init-env                    create the user-global keys file (below) with empty KEY= lines if it is missing,
                                 never overwrite it, and print only its path
+  --set-key gemini|elevenlabs   save a key into that file (0600). Asks without echoing in a terminal (or reads one
+                                line from piped stdin), keeps every other line, prints only a confirmation
   voices | --list-voices [--provider P]
                                 the voices a provider offers: Gemini's 30 and ElevenLabs' curated archetypes
                                 with style tags and roles (offline); VoiceStudio, OS and the ElevenLabs account
                                 list are asked locally / with one list request
   try "<text>" [--provider P] [--voice V] [--style S] [--model M] [--yes]
-                                voice one sample line into demo-output/voice-tries/ to compare voices
+                                voice one sample line into the project's scratch folder (setup.py --work-dir) to compare voices
                                 (Gemini: 1 request from the daily budget; ElevenLabs: paid, needs --yes)
   speak <script.json>           voice every line that changed (whole script in as few requests as possible)
   redo <script.json> <n>        voice line n again
@@ -44,15 +47,17 @@ Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json. When the
 (VoiceStudio, ElevenLabs), meta.json also holds each word's start and end inside its clip, for synced captions
 (captions.py; providers without timing get estimated word times there).
 Keys (GEMINI_API_KEY, ELEVENLABS_API_KEY, VOICESTUDIO_API_KEY) come from, in order: the process environment, the
-user-global file $XDG_CONFIG_HOME/pitch/.env (else ~/.config/pitch/.env, or %APPDATA%\\pitch\\.env on Windows), then the
-skill's own .env. Plain KEY=VALUE lines, parsed here and never run as shell; symlinked files are refused.
-Keys are never printed or written anywhere; the ledger keeps a hash. Never put them in a project's .env.
+user-global file $XDG_CONFIG_HOME/pitch/.env (else ~/.config/pitch/.env, or %APPDATA%\\pitch\\.env on Windows), then
+./.env in the current folder (read only, never written), then the skill's own .env. Plain KEY=VALUE lines, parsed here
+and never run as shell; symlinked files are refused; an empty value counts as unset.
+Keys are never printed; only --set-key writes one, only to the user-global file. The ledger keeps a hash.
 """
 
 from __future__ import annotations
 
 import base64
 import datetime as dt
+import getpass
 import hashlib
 import io
 import json
@@ -74,6 +79,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from captions import syllables  # same folder, standard library only
+from setup import work_dir
 
 SKILL = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((SKILL / "config.json").read_text())
@@ -203,28 +209,58 @@ def env_file() -> Path:
     return base / "pitch" / ".env"
 
 
-def read_env(path: Path) -> dict[str, str]:
-    """The known keys from a KEY=VALUE file. Pure parsing: comments and blanks skipped, matching quotes stripped,
-    nothing executed. A symlink (the file or its folder) or a missing file gives {}."""
+def read_text_nofollow(path: Path) -> str:
+    """The file's text, or "" when it is missing, unreadable, or it (or its folder) is a symlink."""
     if path.is_symlink() or path.parent.is_symlink():
-        return {}
+        return ""
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
-            text = f.read()
+            return f.read()
     except OSError:
-        return {}
+        return ""
+
+
+def unquote(v: str) -> str:
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v.strip()
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """The known keys from a KEY=VALUE file. Pure parsing: comments and blanks skipped, matching quotes stripped,
+    nothing executed. A symlink (the file or its folder) or a missing file gives {}."""
     found = {}
-    for line in text.splitlines():
+    for line in read_text_nofollow(path).splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         k, _, v = line.removeprefix("export ").partition("=")
-        k, v = k.strip().upper(), v.strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-            v = v[1:-1]
+        k, v = k.strip().upper(), unquote(v)
         if k in ENV_KEYS and v:
             found[k] = v
+    return found
+
+
+COMMENTED = re.compile(r"^\s*#+\s*(?:export\s+)?(%s)\s*=(.*)$" % "|".join(ENV_KEYS), re.IGNORECASE)
+
+
+def key_files() -> list[tuple[str, Path]]:
+    """Key files in the order they are searched, after the process environment."""
+    return [("global_env", env_file()), ("project_env", Path.cwd() / ".env"), ("skill_env", SKILL / ".env")]
+
+
+def commented_keys() -> list[dict]:
+    """Lines like "# GEMINI_API_KEY=abc": a pasted key that is still commented out. Names only, never the value."""
+    found = []
+    for source, path in key_files():
+        for line in read_text_nofollow(path).splitlines():
+            m = COMMENTED.match(line)
+            if m and unquote(m.group(2)):
+                hit = {"key": m.group(1).upper(), "source": source}
+                if hit not in found:
+                    found.append(hit)
     return found
 
 
@@ -248,15 +284,47 @@ def init_env() -> Path:
     except FileExistsError:
         return p
     with os.fdopen(fd, "w") as f:
-        f.write("# pitch voice keys, read only by pitch's voice.py. Uncomment one and paste your key after the =.\n"
+        f.write("# pitch voice keys, read only by pitch's voice.py. Paste a key after its = and save.\n"
                 "# Never put these keys in a project or share this file.\n"
-                "# GEMINI_API_KEY=\n# ELEVENLABS_API_KEY=\n")
+                "GEMINI_API_KEY=\nELEVENLABS_API_KEY=\n")
     return p
 
 
+def set_key(provider: str) -> None:
+    """Put one key into the user-global file, keeping every other line. The value is never printed."""
+    name = {"gemini": "GEMINI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}.get(provider)
+    if not name:
+        sys.exit("usage: voice.py --set-key gemini|elevenlabs")
+    p = init_env()  # creates folder and file, refuses symlinks
+    value = (getpass.getpass(f"{name} (not shown): ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
+    if not value or any(c.isspace() or c in "\"'" for c in value):
+        sys.exit("nothing saved: the key is empty or has spaces or quotes in it")
+    active = re.compile(rf"^\s*(?:export\s+)?{name}\s*=", re.IGNORECASE)
+    lines = p.read_text(encoding="utf-8").splitlines()
+    hits = [i for i, line in enumerate(lines) if active.match(line)]
+    for i in hits:  # every active line for this key: the last one wins when read
+        lines[i] = f"{name}={value}"
+    if not hits:
+        lines.append(f"{name}={value}")
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".env-")  # 0600, swapped in whole
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, p)
+    print(f"saved {name} to {p}")
+
+
+def find_key(name: str) -> tuple[str | None, str | None]:
+    """(value, source): process environment, user-global file, ./.env (read only), the skill's own .env."""
+    if v := os.environ.get(name, "").strip():
+        return v, "env"
+    for source, path in key_files():
+        if v := read_env(path).get(name):
+            return v, source
+    return None, None
+
+
 def env_key(name: str) -> str | None:
-    """Process environment first, then the user-global file, then the skill's own .env (older installs)."""
-    return os.environ.get(name) or read_env(env_file()).get(name) or read_env(SKILL / ".env").get(name)
+    return find_key(name)[0]
 
 
 def http(method: str, url: str, headers: dict, body: dict | None = None, timeout: int = 180):
@@ -738,17 +806,22 @@ def probe() -> dict:
     vs, gm, el, osv = VoiceStudio(), Gemini(), ElevenLabs(), OSVoice()
     ready = {"voicestudio": vs.available() is None, "gemini": gm.available() is None, "os": osv.available() is None}
     ef = str(env_file())
+    commented = commented_keys()
+    hint = {"warning": "a key is still commented out: remove the leading \"# \" from that line "
+                       f"({', '.join(sorted({c['key'] + ' in ' + c['source'] for c in commented}))})"} if commented else {}
     return {
+        "commented_keys": commented,
+        **hint,
         "setting": settings().get("voice_provider", "auto"),
         "auto": next((n for n in CONFIG["voice"]["auto_order"] if ready.get(n)), "none"),
         "env_file": ef,
         "env_file_status": env_file_status(),
         "voicestudio": {"ready": ready["voicestudio"], "status": "ready" if ready["voicestudio"] else "needs setup",
                         "url": vs.base if is_local_url(vs.base) else "not local", "setup": "start the VoiceStudio app (free, local)"},
-        "gemini": {"key": bool(gm.key), "ready": ready["gemini"], "status": "ready" if ready["gemini"] else "needs setup",
+        "gemini": {"key": bool(gm.key), "key_source": find_key("GEMINI_API_KEY")[1], "ready": ready["gemini"], "status": "ready" if ready["gemini"] else "needs setup",
                    "requests_left_today": gm.left() if gm.key else 0, "models": [m for m, _, _ in GEMINI_MODELS],
                    "setup": f"GEMINI_API_KEY in {ef} (voice.py --init-env creates it)"},
-        "elevenlabs": {"key": bool(el.headers), "ready": bool(el.headers), "status": "ready (paid, asks first)" if el.headers else "needs setup",
+        "elevenlabs": {"key": bool(el.headers), "key_source": find_key("ELEVENLABS_API_KEY")[1], "ready": bool(el.headers), "status": "ready (paid, asks first)" if el.headers else "needs setup",
                        "paid": True, "auto": False, "needs": "the user's OK in chat, then --yes",
                        "setup": f"ELEVENLABS_API_KEY in {ef} (voice.py --init-env creates it)"},
         "os_tts": {"ready": ready["os"], "status": "ready" if ready["os"] else "needs setup", "binary": osv.binary(),
@@ -897,6 +970,10 @@ def main() -> None:
     model = take_opt(args, "--model")
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
+    if "--set-key" in args:
+        rest = args[args.index("--set-key") + 1:]
+        set_key(rest[0] if rest else "")
+        return
     if "--init-env" in args:
         print(init_env())
         return
@@ -917,8 +994,8 @@ def main() -> None:
         if p.budgeted and p.left() < 1:
             sys.exit(f"no Gemini budget left today; resets in {until_reset()}")
         paid_gate(p, [text], yes)
-        out = Path.cwd() / "demo-output" / "voice-tries"
-        out.mkdir(parents=True, exist_ok=True)
+        out = work_dir(Path.cwd()) / "voice-tries"
+        out.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory() as tmp:
             p.voice_take([text], v, Path(tmp), 0)
             dst = out / f"{p.name}-{re.sub(r'[^A-Za-z0-9_.-]', '_', v or 'default')}.wav"

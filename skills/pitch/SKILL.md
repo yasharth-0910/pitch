@@ -25,7 +25,8 @@ The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
 
 **Paths:**
 - `$SK` is this skill's folder;
-- `$OUT` is `demo-output/` in the project root;
+- `$OUT` is `demo-output/` in the project root. Only finished deliverables go there;
+- `$WORK` is the project's scratch folder: `python3 $SK/scripts/setup.py --work-dir <project root>` creates it in pitch's cache and prints it. Everything intermediate goes there (plan, captures, recordings, frames, stills, scenes, voice scripts and clips, voice tries, spare music, shims, sample fixtures), never into the project;
 - `$E` is the Electron path from `setup.py --electron`. Run browser scripts as `$E $SK/scripts/<name>.cjs`.
 
 **Where things live:** `steps/` holds one file per stage, `recipes/` holds topic references, `scripts/` the tools, `blocks/` reusable scene mechanics, `template/` the scene engine, and `assets/sfx/` the sound effects.
@@ -33,7 +34,7 @@ The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
 ## Ground rules (they hold at every step and beat everything else)
 
 - **The project's own rules come first** (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING`, license and data notes).
-- **Local and private.** Nothing about the project leaves the machine, except the narration text when the user picked a cloud voice. Never send code, screenshots, data or file names anywhere. Read no `.env*`, keys, credentials or private data. `voice.py` reads its own keys (environment, then `~/.config/pitch/.env`) and never prints them.
+- **Local and private.** Nothing about the project leaves the machine, except the narration text when the user picked a cloud voice. Never send code, screenshots, data or file names anywhere. Read no `.env*`, keys, credentials or private data. `voice.py` reads its own keys (environment, `~/.config/pitch/.env`, then `./.env`, read only) and never prints them.
 - **Real, not fake.**
   - Show the real product, real output and real project material.
   - Never invent numbers, quotes, users or features.
@@ -43,19 +44,25 @@ The shortcut skills `/reel-short`, `/reel-hype` and `/reel-demo` preset them.
   - servers on localhost only, stopped by process id at the end;
   - never deploy, publish, push, apply, delete or `sudo`.
 - **Ask first** before installing anything, and before spending money or more of a free quota than planned.
-- **Write only into `demo-output/`.** Run every `uv` command with `--no-project`. At the end `git status` may show only `demo-output/` as new.
-- **No commits.** Suggest adding `demo-output/` to `.gitignore`; don't add it.
+- **Write only into `$WORK` and `demo-output/`.** Run every `uv` command with `--no-project`. At the end `git status` may show only `demo-output/` as new.
+- **No commits.** Suggest adding `demo-output/` to `.gitignore`; never edit it yourself.
+- **Nothing is done until `scripts/gate.py` passes** (`steps/deliver.md`).
 - **Look before you render.** Never run `render.cjs` until the stills gate in `steps/render.md` passes on a fresh `stills.cjs` sheet.
 - **Plain copy, no template looks:** follow the anti-slop banlists (copy in `steps/plan.md`, visuals in `steps/design.md`); no emoji unless the project uses them.
 
-## Before step 1: check the tools
+## Before step 1: one quiet pre-flight
+
+If the current folder is not a project (no git root, no manifest or source files), ask once for the project's path and stop. Don't go searching the disk for it.
 
 ```bash
 python3 $SK/scripts/setup.py
+python3 $SK/scripts/voice.py --probe
+python3 $SK/scripts/setup.py --work-dir .
 ```
 
-- It checks ffmpeg, Node 20+, Python 3.10+, the render runtime and the voice providers.
-- If the runtime is missing, ask, then run `setup.py --install`: the bundled headless browser, Electron + GSAP, about 100 MB, installed into the shared cache (`<cache>/pitch/runtime-<hash>`, or `$PITCH_RUNTIME_DIR`), never into the project or its `node_modules`. An old `$SK/runtime/` is still found. `setup.py --clean` removes stale `runtime-*` folders.
+- Checks ffmpeg, Node 20+, Python 3.10+, the render runtime and the voice options, and makes `$WORK`.
+- Say nothing about it unless the user has to act: the runtime is missing, or they want a voice and none is ready (`steps/plan.md`). Otherwise it all goes into the one plan card.
+- If the runtime is missing, ask, then run `setup.py --install`: the bundled headless browser, Electron + GSAP, about 100 MB, installed into the shared cache (`<cache>/pitch/runtime-<hash>`, or `$PITCH_RUNTIME_DIR`), never into the project or its `node_modules`. An old `$SK/runtime/` is still found. `setup.py --clean` removes stale `runtime-*` folders; `--clean-work` clears scratch folders.
 
 ## The steps
 
@@ -73,6 +80,6 @@ Work through them in order. **Read a step's file when you start that step, not b
 | 8. Voice and captions | `steps/voice.md` | `$OUT/<type>-vo.mp4`, word timings |
 | 9. Deliver | `steps/deliver.md` | thumbnails, subtitles, titles, the report |
 
-A voice-led `demo` runs step 8's voicing right after its script is written (step 3), because the scene timing depends on the clips. When something misbehaves, read `recipes/gotchas.md`.
+**Any voiced video is built audio-first, in this order:** (1) write the timed script, (2) generate the voice-over and measure the real `.wav` lengths, (3) lock the scene boundaries to the beat grid around those lengths, (4) build the scenes and render. So step 8's voicing runs right after the script is written in step 3. Never guess voice lengths first and squeeze the audio into scenes that are already cut. When something misbehaves, read `recipes/gotchas.md`.
 
-**Edits after a render** ("swap the song", "scene 3 is too slow", "now a 9:16 Short", "a README GIF"): when `$OUT/work/` already exists, read `steps/revise.md` and rerun only the affected stage.
+**Edits after a render** ("swap the song", "scene 3 is too slow", "now a 9:16 Short", "a README GIF"): when `$WORK` already holds a plan, read `steps/revise.md` and rerun only the affected stage.

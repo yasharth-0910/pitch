@@ -3,6 +3,10 @@
   python3 setup.py                 check everything, change nothing
   python3 setup.py --install       also install the render runtime (Electron + GSAP via npm, ~100 MB download)
   python3 setup.py --clean         delete stale runtime-* folders in the shared cache, keep the active one
+  python3 setup.py --clean-work    delete every cached scratch folder
+  python3 setup.py --clean --all   both of the above
+  python3 setup.py --work-dir DIR  create (0700) and print the scratch folder for the project in DIR:
+                                   <cache>/pitch/work/<name>-<hash>, where intermediate files go
   python3 setup.py --gsap          print only the gsap.min.js path (for scripts)
   python3 setup.py --history       print the history file path (migrates the old skill/state one once)
   python3 setup.py --voice NAME    remember the voice provider: auto, voicestudio, gemini, os, elevenlabs, none
@@ -71,6 +75,31 @@ def private_dir(p: Path) -> Path:
     if os.name == "posix":
         p.chmod(0o700)
     return p
+
+
+def work_path(project: Path) -> Path:
+    """The project's scratch folder (not created): same project path, same folder."""
+    project = project.resolve()
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", project.name).strip("-.")[:40] or "project"
+    return cache_base() / "work" / f"{slug}-{hashlib.sha256(str(project).encode()).hexdigest()[:10]}"
+
+
+def work_dir(project: Path) -> Path:
+    p = work_path(project)
+    for d in (p.parent.parent, p.parent, p):
+        private_dir(d)
+    return p
+
+
+def clean_work() -> None:
+    root = cache_base() / "work"
+    if cache_base().is_symlink() or root.is_symlink():
+        sys.exit(f"refused: {root} is reached through a symlink")
+    if not root.is_dir():
+        return print("no scratch folders to clean")
+    for d in sorted(root.iterdir()):
+        d.unlink() if d.is_symlink() or not d.is_dir() else shutil.rmtree(d)  # a link is removed, never followed
+        print(f"removed {d}")
 
 
 def runtime_dir() -> Path | None:
@@ -212,8 +241,18 @@ def main() -> None:
     if "--history" in a:
         print(history_path())
         return
-    if "--clean" in a:
-        return clean()
+    if "--work-dir" in a:
+        rest = a[a.index("--work-dir") + 1:]
+        if not rest or not Path(rest[0]).is_dir():
+            sys.exit("--work-dir needs the project folder")
+        print(work_dir(Path(rest[0])))
+        return
+    if "--clean" in a or "--clean-work" in a:
+        if "--clean" in a:
+            clean()
+        if "--clean-work" in a or "--all" in a:
+            clean_work()
+        return
     if "--electron" in a:
         e = electron_path()
         print(e or "")

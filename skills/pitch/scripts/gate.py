@@ -1,0 +1,125 @@
+"""The last check before a video is reported done. Python standard library, ffmpeg and ffprobe. Writes nothing.
+
+Usage: python3 gate.py <final.mp4> --audit <audit.json> (--type short|teaser|demo | --size WxH --fps N)
+                       [--script script.json] [--scenes scenes.json] [--srt file.srt] [--repo DIR]
+Exit 0 only when everything passes:
+  video   exists, not empty, ffprobe reads a video stream with the expected size and fps, duration above 0
+  audio   when there is an audio stream: -16 to -12 LUFS, true peak at or under -1.0 dBTP
+  sync    with --script (a voiced video): every VO clip inside its scene, no overlaps, no unmarked dead air
+  stills  the audit.json written by `stills.cjs ... --audit` has no blocking problem and is newer than the scene
+  srt     --srt, else <video name without -vo>.srt when it exists: ordered cues, none past the video
+  repo    with --repo, when DIR is in a git repo: no modified tracked files
+It also prints the command to ignore demo-output/ when git does not ignore it yet (a note, never a failure).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mix  # noqa: E402
+from subtitles import srt_problems  # noqa: E402
+
+FORMATS = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())["formats"]
+
+
+def video_info(video: Path) -> dict | None:
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate",
+                        "-of", "json", str(video)], capture_output=True, text=True)
+    try:
+        j = json.loads(r.stdout)
+        v = next(s for s in j["streams"] if s["codec_type"] == "video")
+        num, den = v["r_frame_rate"].split("/")
+        return {"width": v["width"], "height": v["height"], "fps": int(num) / int(den), "duration": float(j["format"]["duration"]),
+                "audio": any(s["codec_type"] == "audio" for s in j["streams"])}
+    except (ValueError, KeyError, StopIteration, ZeroDivisionError):
+        return None
+
+
+def audit_problems(report: Path) -> list[str]:
+    try:
+        data = json.loads(report.read_text())
+        frames, ok = data["frames"], data["ok"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return [f"cannot read {report}: run stills.cjs ... --audit"]
+    out = [f"t={f['t']} {i['code']} {i.get('detail', '')}".rstrip() for f in frames for i in f["issues"] if i["blocking"]]
+    if not ok and not out:
+        out = ["the report says it failed"]
+    page = Path(data.get("page", ""))
+    if page.is_file():
+        newer = [f.name for f in page.parent.rglob("*") if f.suffix in (".html", ".js", ".css") and f.stat().st_mtime > report.stat().st_mtime]
+        if newer:
+            out.append(f"stale: {', '.join(sorted(newer)[:3])} changed after the audit, run it again")
+    return out
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("video", type=Path)
+    ap.add_argument("--audit", type=Path, required=True)
+    ap.add_argument("--type", choices=sorted(FORMATS))
+    ap.add_argument("--size")
+    ap.add_argument("--fps", type=float)
+    ap.add_argument("--script", type=Path)
+    ap.add_argument("--scenes", type=Path)
+    ap.add_argument("--srt", type=Path)
+    ap.add_argument("--repo", type=Path)
+    o = ap.parse_args()
+    want = dict(FORMATS[o.type]) if o.type else {}
+    if o.size:
+        want["width"], want["height"] = (int(n) for n in o.size.lower().split("x"))
+    if o.fps:
+        want["fps"] = o.fps
+    if not {"width", "height", "fps"} <= want.keys():
+        ap.error("give --type, or both --size and --fps")
+
+    failed = []
+
+    def check(name: str, problems: list[str]) -> None:
+        print(f"{'FAIL' if problems else 'PASS'} {name}" + "".join(f"\n     {p}" for p in problems))
+        if problems:
+            failed.append(name)
+
+    info = video_info(o.video) if o.video.is_file() and o.video.stat().st_size else None
+    if info is None:
+        check("video", [f"{o.video} is missing, empty or not a readable video"])
+    else:
+        bad = [f"{k} is {info[k]:g}, expected {want[k]:g}" for k in ("width", "height", "fps") if abs(info[k] - want[k]) > 0.01]
+        check("video", bad + ([] if info["duration"] > 0 else ["duration is 0"]))
+        if info["audio"]:
+            check("audio", mix.level_problems(*mix.levels(o.video)))
+    if o.script and info:
+        sc = json.loads(o.script.read_text())
+        clips = [o.script.with_name(o.script.stem + "-vo") / f"{i:02d}.wav" for i in range(len(sc["lines"]))]
+        bad = [f"missing voice clip {c.name}" for c in clips if not c.exists()]
+        if not info["audio"]:
+            bad.append("a voice script was given but the video has no audio")
+        if not bad:
+            bad = mix.sync_problems(sc["lines"], [mix.clip_len(c) for c in clips], info["duration"], *mix.load_scenes(sc, o.scenes))
+        check("sync", bad)
+    check("stills", audit_problems(o.audit))
+    srt = o.srt or o.video.with_name(o.video.stem.removesuffix("-vo") + ".srt")
+    if info and (o.srt or srt.exists()):
+        check("srt", srt_problems(srt.read_text(), info["duration"]) if srt.is_file() else [f"{srt} is missing"])
+    if o.repo and git(o.repo, "rev-parse", "--is-inside-work-tree").returncode == 0:
+        changed = git(o.repo, "status", "--porcelain", "--untracked-files=no").stdout.splitlines()
+        check("repo", changed[:10] and changed[:10] + ["never revert the user's own edits: if these were there before the run, say so and rerun without --repo"])
+        if git(o.repo, "check-ignore", "-q", "demo-output/").returncode != 0:
+            print('NOTE demo-output/ is not ignored by git. To ignore it: echo "demo-output/" >> .gitignore')
+    print(f"gate: {'FAILED (' + ', '.join(failed) + ')' if failed else 'passed'}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

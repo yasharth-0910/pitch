@@ -1,7 +1,7 @@
 # Step 6: Check
 
 ```bash
-$E $SK/scripts/stills.cjs $OUT/work/<type>/scene.html $OUT/work/stills-<type> <t1> <t2> ...
+$E $SK/scripts/stills.cjs $WORK/<type>/scene.html $WORK/stills-<type> <t1> <t2> ...
 ```
 
 **Which times:**
@@ -20,10 +20,10 @@ $E $SK/scripts/stills.cjs $OUT/work/<type>/scene.html $OUT/work/stills-<type> <t
 **Anti-slop audit:** run it once more with one settled time per scene, in order:
 
 ```bash
-$E $SK/scripts/stills.cjs $OUT/work/<type>/scene.html $OUT/work/audit-<type> <scene1> <scene2> ... --audit
+$E $SK/scripts/stills.cjs $WORK/<type>/scene.html $WORK/audit-<type> <scene1> <scene2> ... --audit
 ```
 
-It flags `LOW CONTRAST`, `NEAR EMPTY`, `SAME LAYOUT` (as the scene before), `PURPLE GLOW` and `SAME PACING`. Then look at the sheet yourself for what numbers can't see: a generic template feel, the banlist in `steps/design.md`, copy from the banlist in `steps/plan.md`. Fix each flag, or write in the plan why it's intended.
+It exits 1 on blocking problems: `BLANK FRAME 0`, `LOW CONTRAST`, `EDGE CLIPPED`, `TEXT OVERFLOW`, `UNDERSIZED HERO`. Fix all of those. It also flags `NEAR EMPTY`, `SAME LAYOUT` (as the scene before), `PURPLE GLOW` and `SAME PACING` as advice. The report is saved as `audit.json` in the stills folder (`gate.py` reads it at delivery); `--json` prints it instead of the text. Then look at the sheet yourself for what numbers can't see: a generic template feel, the banlist in `steps/design.md`, copy from the banlist in `steps/plan.md`. Fix each advisory flag, or write in the plan why it's intended.
 
 Then pass the gate at the top of `steps/render.md`. It's mandatory, even at effort `quick`.
 

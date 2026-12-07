@@ -19,9 +19,15 @@ Users rarely name flags. Map what they say, then confirm with the plan card belo
 
 The project's brand and the honesty rules still win over every row. When the user's words don't name a look, pick the archetype from the project's domain (`steps/design.md`), never a default; `brutalist-pixel` only when they ask for pixel, retro or 8-bit, or the project is.
 
+## One stop before building
+
+Probe quietly first (the pre-flight in `SKILL.md`). Interrupt before planning only if something needs the user's hands: the runtime install, or a voice they asked for that has no setup. Otherwise ask once: angle and hook, format, duration and voice all go in the one plan card below. No chain of separate questions.
+
+If the current folder has no project or git root, ask once for the project path instead of searching around for it.
+
 ## The plan card (show it before building)
 
-Six lines, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
+Six lines plus the hooks, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
 
 ```
 Format   short 20 s + demo 90 s · effort standard · motion bold
@@ -47,12 +53,18 @@ If `--probe` shows no ready neural voice (`voicestudio` and `gemini` both not re
 
 If a neural voice is ready, put it in the row and let the user override it.
 
-**API key safety (hard rule).** Never ask the user to paste an API key into chat. Never tell them to put a key in the target repository's `.env`. If they pick Gemini or ElevenLabs and `--probe` shows no key:
+**API key safety (hard rule).** Never ask the user to paste an API key into chat. Never tell them to put a key in the target repository's `.env` (an existing `./.env` is read, never written). If `--probe` lists `commented_keys`, the key is there but still commented out: tell them to remove the leading `# ` from that line. If they pick Gemini or ElevenLabs and `--probe` shows no key:
 1. Run `python3 $SK/scripts/voice.py --init-env`. It creates the file if missing (never overwrites) and prints only its path.
-2. Tell them to open that exact file on their own machine (macOS: `open -e ~/.config/pitch/.env`), paste the key after the matching `=`, save, and reply `done`.
+2. Tell them to run `python3 $SK/scripts/voice.py --set-key gemini` (or `elevenlabs`) in their own terminal, which asks for the key without showing it. Or open that file (macOS: `open -e ~/.config/pitch/.env`), paste the key after the matching `=` and save. Then reply `done`.
 3. Run `voice.py --probe` again and check the provider says ready. Do not read the file's contents.
 
+**If they paste a key into chat anyway,** don't repeat it back. Save it to `~/.config/pitch/.env` by piping it into `voice.py --set-key <provider>` on stdin (a heredoc, never as a command-line argument), and tell them once that the key is still in this chat's history, so they may want to rotate it.
+
 Wait for "go" or an override, apply it, and only reprint the card if something changed. If no one can answer, go with the card and say so in the report. ElevenLabs, extra Gemini requests and installs still need their own yes.
+
+## Hooks: no clichés
+
+Option 1, the one you recommend, opens on something concrete pulled from the repo: an artifact it makes, a failure it prevents, real command output, or a hard number. Never recommend a generic buzzword line first: "100% OFFLINE", "NO TELEMETRY", "BLAZINGLY FAST", "REVOLUTIONARY", "GAME-CHANGING", "NEXT-GEN", "SUPERCHARGE".
 
 ## Copy rules (anti-slop)
 
@@ -60,7 +72,7 @@ Never use: "revolutionize", "supercharge", "next-gen", "seamless", "built for mo
 
 Read the structure for each video type: `recipes/short.md`, `recipes/teaser.md`, `recipes/demo.md`. If a dial is set, read `recipes/presets.md`.
 
-If there is a reference (`$OUT/work/ref/ref-style.json`), pace from it: use its average and shortest shots for this video's scene lengths, its `cuts_per_10s` for cut density, and its `audio.bpm` (when present) as the tempo for a composed track. Take the shape of its energy curve for where the peak goes. Never copy its shots or text.
+If there is a reference (`$WORK/ref/ref-style.json`), pace from it: use its average and shortest shots for this video's scene lengths, its `cuts_per_10s` for cut density, and its `audio.bpm` (when present) as the tempo for a composed track. Take the shape of its energy curve for where the peak goes. Never copy its shots or text.
 
 ## Add to `plan.md`, per video
 
@@ -78,17 +90,25 @@ If there is a reference (`$OUT/work/ref/ref-style.json`), pace from it: use its 
 ## Voice scripts
 
 - **Pace:** `short` about 2.5 words a second, at most 60 words; `demo` about 2.3 words a second.
-- **Timing:** one line per scene, starting 0.2 to 0.6 s after the cut and ending before the next line.
+- **Timing:** one line per scene. Start times at this point are a rough order, not the cut.
 - **Content:** the voice says what the screen shows, never the caption word for word. In a `short` the captions must carry the message alone, for people watching muted.
-- **Saved as** `$OUT/work/<type>.json`: `{"voice": "", "end": <seconds>, "lines": [{"t": <start>, "text": "..."}]}`.
+- **Saved as** `$WORK/<type>.json`:
+  ```json
+  {"voice": "", "end": 22.0,
+   "scenes": [{"id": "hook", "start": 0, "end": 4.0}, {"id": "proof", "start": 4.0, "end": 12.0}],
+   "holds": [],
+   "lines": [{"t": 0.3, "scene": "hook", "text": "..."}]}
+  ```
 
-**A voice-led `demo` is voiced now, not at the end.**
-1. Run `steps/voice.md`'s "Voicing" section on the script.
-2. Read the line times `voice.py` prints.
-3. Move each line's `t` and the scene cuts so no line runs into the next.
-4. Then go on to design.
+## Audio first (every voiced video: `short`, `teaser` or `demo`)
 
-Spoken length varies a lot by provider; the system voice runs long.
+Do these in order, before any scene is built:
+1. **Write the script** above.
+2. **Voice it now** (`steps/voice.md`, "Voicing") and read the real clip times `voice.py` prints.
+3. **Lock the scenes around those lengths.** Each scene is: 0.2 to 0.6 s of breath, the clip, at least 0.3 s of tail, then rounded up to the next beat (`beatgrid.py` for a track, `60 / bpm` for a composed one). Write `scenes`, each line's `t` and `scene`, and `end` into the script. Compose the music to that total length.
+4. **Then** design, build and render to those boundaries.
+
+Never estimate voice lengths and squeeze the audio into pre-cut scenes. `mix.py` fails the mix when a line starts before its scene, spills past it, overlaps another, or leaves more than 3.5 s of quiet. A musical break you mean to keep goes in `"holds": [[from, to]]`. Spoken length varies a lot by provider; the system voice runs long.
 
 At effort `standard` and up, show the user the hooks and the shot list with the plan card. At `max`, offer 2 or 3 hooks to pick from.
 

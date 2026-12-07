@@ -1,6 +1,6 @@
 # Revisions and second formats
 
-Use this when `$OUT/work/` already exists and the user asks for a change. Rerun only the stage the change touches; keep the plan, captures, brand, design, seed and voice clips. Update `plan.md` with what changed and why.
+Use this when `$WORK` already holds a plan and the user asks for a change. Rerun only the stage the change touches; keep the plan, captures, brand, design, seed and voice clips. Update `plan.md` with what changed and why.
 
 | They say | Rerun only | How |
 |---|---|---|

@@ -4,12 +4,15 @@
 // (y 13% to 80%), magenta = the right-hand button column in the lower half (keep text out).
 // Writes <out>/s-<t>.png and <out>/sheet.png. Needs ffmpeg. No network: http pages must be on localhost.
 // Prints FONT FALLBACK for any font the page names but can't use (a gate failure, see steps/render.md).
-// --audit: pass ONE settled time per scene, in order; prints an anti-slop line per still and a summary:
-//   LOW CONTRAST (the 1st and 99th percentile of brightness are too close: washed out. Small dark ink on pale paper
-//   passes), NEAR EMPTY (almost no edges), BLANK FRAME 0 (t=0 is near empty: feeds autoplay from frame 0, so it must
-//   already show the opening visual; a still at t=0 is taken for this even when you did not list it),
-//   SAME LAYOUT (the frame is nearly the same picture as the scene before), PURPLE GLOW (mostly dark violet: the
-//   default AI SaaS look), and SAME PACING when every scene gap is within 0.15 s of the others.
+// --audit: pass ONE settled time per scene, in order; prints a line per still and a summary, writes <out>/audit.json,
+// and exits 1 on any BLOCKING problem:
+//   BLANK FRAME 0 (t=0 shows nothing: feeds autoplay from frame 0; a still at t=0 is taken even when not listed),
+//   LOW CONTRAST (washed out: darkest and brightest 0.5% of pixels are too close. Thin bright text on dark passes),
+//   EDGE CLIPPED (text, badge, card or window running off the frame; data-pitch-bleed="true" marks intended bleed),
+//   TEXT OVERFLOW (text cut off inside an overflow hidden/clip/scroll/auto box),
+//   UNDERSIZED HERO (content spans under 18% of the frame; data-pitch-minimal="true" for a sparse punchline).
+// Advisory (exit 0, fix or explain): NEAR EMPTY, SAME LAYOUT (as the scene before), PURPLE GLOW (the default AI SaaS
+// look), SAME PACING (every scene gap within 0.15 s). --json prints only the report as one JSON line.
 require("./help.cjs")(__filename);
 const { app, BrowserWindow } = require("electron");
 const { execFileSync } = require("node:child_process");
@@ -17,18 +20,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const FONTCHECK = require("./fontcheck.cjs");
+const DOMCHECK = require("./domcheck.cjs");
 
 const [target, outDir, ...times] = process.argv.slice(2).filter((a) => !a.startsWith("--") && !a.endsWith(".cjs") && a !== ".");
 times.sort((x, y) => x - y); // seek forward only, like the render, whatever order the times were given in
 const url = target.startsWith("http") ? target : pathToFileURL(path.resolve(target)).href;
 if (/^https?:/.test(url) && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)) { console.error("only localhost pages can be loaded, not " + new URL(url).hostname); process.exit(2); }
 fs.mkdirSync(outDir, { recursive: true });
+const auditing = process.argv.includes("--audit"), asJson = process.argv.includes("--json");
+const log = asJson ? () => {} : console.log;
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
 app.on("window-all-closed", () => {});
-// 32x32 RGB of a still, from ffmpeg (no image libraries needed).
-const tiny = (f) => execFileSync("ffmpeg", ["-loglevel", "error", "-i", f, "-vf", "scale=32:32:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
-function analyze(f) { // brightness per cell of the 32x32 picture, violet cells, edge strength
-  const px = tiny(f), n = px.length / 3, Y = [];
+// A square, shrunk copy of a still, from ffmpeg (no image libraries needed).
+const raw = (f, size, fmt) => execFileSync("ffmpeg", ["-loglevel", "error", "-i", f, "-vf", `scale=${size}:${size}:flags=area`, "-f", "rawvideo", "-pix_fmt", fmt, "-"], { maxBuffer: 1 << 22 });
+const spread = (values, cut) => { const v = Float64Array.from(values).sort(); return (v[Math.floor(v.length * (1 - cut))] - v[Math.floor(v.length * cut)]) / 255; };
+function analyze(f) { // brightness per cell of a 32x32 picture, violet cells, edge strength, contrast
+  const px = raw(f, 32, "rgb24"), n = px.length / 3, Y = [];
   let violet = 0, edges = 0;
   for (let k = 0; k < n; k++) {
     const [r, g, b] = [px[3 * k], px[3 * k + 1], px[3 * k + 2]];
@@ -37,36 +44,49 @@ function analyze(f) { // brightness per cell of the 32x32 picture, violet cells,
     if (mx < 150 && mx - mn > 30 && b === mx && r > g + 10) violet++;
   }
   for (let y = 0; y < 32; y++) for (let x = 0; x < 31; x++) edges += Math.abs(Y[y * 32 + x + 1] - Y[y * 32 + x]) + Math.abs((Y[(y + 1) * 32 + x] ?? Y[y * 32 + x]) - Y[y * 32 + x]);
-  return { Y, n, violet, edges: edges / (32 * 31 * 2 * 255) };
+  // The 32x32 cells average thin text on a dense dark terminal into the background, so a finer picture counts too.
+  const fine = raw(f, 480, "gray");
+  const contrast = Math.max(spread(Y, 0.01), spread(fine, 0.005));
+  return { Y, n, violet, contrast, sparse: Math.max(contrast, spread(fine, 0.001)), edges: edges / (32 * 31 * 2 * 255) };
 }
-function audit(files, times, zero) {
-  let flags = 0, prev = null;
-  const e0 = analyze(zero).edges;
-  if (e0 < 0.004) { flags++; console.log(`audit frame 0: edges ${e0.toFixed(3)}  BLANK FRAME 0 (show the opening visual or headline at t=0, not a fade-in from empty)`); }
-  else console.log(`audit frame 0: edges ${e0.toFixed(3)}  ok`);
-  files.forEach((f, i) => {
-    const { Y, n, violet, edges } = analyze(f), issues = [];
-    const sorted = [...Y].sort((a, c) => a - c);
-    const contrast = (sorted[Math.floor(n * 0.99)] - sorted[Math.floor(n * 0.01)]) / 255;
-    if (contrast < 0.25) issues.push("LOW CONTRAST");
-    if (edges < 0.004) issues.push("NEAR EMPTY");
-    if (violet / n > 0.35) issues.push("PURPLE GLOW");
-    if (prev) {
-      const diff = Y.reduce((s, v, k) => s + Math.abs(v - prev[k]), 0) / (n * 255);
-      if (diff < 0.035) issues.push("SAME LAYOUT as the scene before");
-    }
+function audit(shots, zero) {
+  const frames = [], lines = [];
+  let prev = null;
+  const add = (frame, code, blocking, detail = "") => frame.issues.push({ code, blocking, detail });
+  const row = (name, frame, stats) => {
+    frames.push(frame);
+    const seen = new Map(); // one entry per code on the summary line, up to 3 examples under it
+    for (const i of frame.issues) seen.set(i.code, [...(seen.get(i.code) || []), i.detail]);
+    lines.push(`audit ${name}: ${stats}${seen.size ? "  " + [...seen.keys()].join(", ") : "  ok"}`);
+    for (const [code, details] of seen) for (const d of details.filter(Boolean).slice(0, 3)) lines.push(`    ${code}: ${d}`);
+  };
+  const z = analyze(zero), first = { t: 0, file: path.basename(zero), issues: [] };
+  if (z.edges < 0.004 && z.contrast < 0.25) { add(first, "BLANK FRAME 0", true); }
+  row("frame 0", first, `edges ${z.edges.toFixed(3)}`);
+  for (const { file, t, dom } of shots) {
+    const a = analyze(file), { Y, n, violet, edges } = a, contrast = dom.minimal ? a.sparse : a.contrast, frame = { t, file: path.basename(file), issues: [] };
+    if (contrast < 0.25) add(frame, "LOW CONTRAST", true);
+    if (edges < 0.004 && contrast < 0.25 && !dom.minimal) add(frame, "NEAR EMPTY", false);
+    if (violet / n > 0.35) add(frame, "PURPLE GLOW", false);
+    if (prev && Y.reduce((s, v, k) => s + Math.abs(v - prev[k]), 0) / (n * 255) < 0.035) add(frame, "SAME LAYOUT as the scene before", false);
+    for (const d of dom.found) add(frame, d.code, true, d.detail);
     prev = Y;
-    flags += issues.length;
-    console.log(`audit ${path.basename(f)}: contrast ${contrast.toFixed(2)}, edges ${edges.toFixed(3)}${issues.length ? "  " + issues.join(", ") : "  ok"}`);
-  });
-  const gaps = times.slice(1).map((t, i) => t - times[i]);
-  if (gaps.length >= 3 && Math.max(...gaps) - Math.min(...gaps) < 0.15) { flags++; console.log(`audit pacing: every scene is ${gaps[0].toFixed(2)} s apart  SAME PACING (vary shot lengths)`); }
-  console.log(`anti-slop audit: ${flags ? flags + " flag(s): fix them, or say in the plan why each one is intended" : "clean"}`);
+    row(path.basename(file), frame, `contrast ${contrast.toFixed(2)}, edges ${edges.toFixed(3)}`);
+  }
+  const issues = frames.flatMap((f) => f.issues);
+  const gaps = shots.slice(1).map((s, i) => s.t - shots[i].t);
+  if (gaps.length >= 3 && Math.max(...gaps) - Math.min(...gaps) < 0.15) {
+    issues.push({ code: "SAME PACING", blocking: false });
+    lines.push(`audit pacing: every scene is ${gaps[0].toFixed(2)} s apart  SAME PACING (vary shot lengths)`);
+  }
+  const blocking = issues.filter((i) => i.blocking).length;
+  lines.push(`anti-slop audit: ${issues.length ? `${issues.length} flag(s), ${blocking} blocking: fix them, or say in the plan why each advisory one is intended` : "clean"}`);
+  return { report: { ok: !blocking, blocking, flags: issues.length, frames }, lines };
 }
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 960, height: 540, useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
-  win.webContents.on("console-message", (e) => { if (e.level === "error") console.log("PAGE ERROR:", e.message); });
+  win.webContents.on("console-message", (e) => { if (e.level === "error") log("PAGE ERROR:", e.message); });
   await win.loadURL(url);
   const js = (s) => win.webContents.executeJavaScript(s);
   await js("window.__ready");
@@ -75,19 +95,21 @@ app.whenReady().then(async () => {
   const { width: W, height: H } = await js("window.__render");
   win.setContentSize(W / 2, H / 2);
   await new Promise((r) => setTimeout(r, 600));
-  console.log("duration", await js("window.__duration"));
+  log("duration", await js("window.__duration"));
+  const dom = new Map(); // the DOM check of each still, taken while the page still shows that time
   const shot = async (t) => {
     await js(`window.__seek(${Number(t)})`);
     await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"); // let a busy page finish painting this frame
     await fontcheck();
+    if (auditing) dom.set(t, await js(DOMCHECK));
     const f = path.join(outDir, `s-${t}.png`);
     fs.writeFileSync(f, (await win.webContents.capturePage()).toPNG());
     return f;
   };
-  const files = [], auditing = process.argv.includes("--audit");
+  const files = [];
   const zero = auditing && !times.some((t) => Number(t) === 0) ? await shot(0) : null; // first, so seeks stay forward; not on the sheet
   for (const t of times) files.push(await shot(t));
-  for (const f of missing) console.log(`FONT FALLBACK: "${f}" is not available, so that text uses a fallback font`);
+  for (const f of missing) log(`FONT FALLBACK: "${f}" is not available, so that text uses a fallback font`);
   const vertical = H > W;
   const band = vertical
     ? `,drawbox=x=0:y=${Math.round(H * 0.13)}:w=${W}:h=${Math.round(H * 0.67)}:color=cyan@0.6:t=4,drawbox=x=${W - 140}:y=${H / 2}:w=140:h=${Math.round(H * 0.3)}:color=magenta@0.5:t=4`
@@ -102,7 +124,10 @@ app.whenReady().then(async () => {
     "-filter_complex", cols * rows === 1 ? chains[0].replace(/\[v0\]$/, "") // one still: no grid (xstack needs 2 or more)
       : [...chains, ...blanks, `${all}xstack=inputs=${cols * rows}:grid=${cols}x${rows}`].join(";"),
     "-frames:v", "1", path.join(outDir, "sheet.png")]);
-  console.log("wrote " + path.join(outDir, "sheet.png") + ", left to right, top to bottom: " + times.map((t) => t + " s").join(", "));
-  if (auditing) audit(files, times.map(Number), zero || files[0]);
-  app.quit();
+  log("wrote " + path.join(outDir, "sheet.png") + ", left to right, top to bottom: " + times.map((t) => t + " s").join(", "));
+  if (!auditing) return app.quit();
+  const { report, lines } = audit(files.map((file, i) => ({ file, t: Number(times[i]), dom: dom.get(times[i]) })), zero || files[0]);
+  const full = { ...report, page: /^http/.test(url) ? url : path.resolve(target), fonts_missing: [...missing] };
+  fs.writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(full, null, 1));
+  process.stdout.write((asJson ? JSON.stringify(full) : lines.join("\n")) + "\n", () => app.exit(report.ok ? 0 : 1));
 }).catch((e) => { console.error(e.message); app.exit(1); });

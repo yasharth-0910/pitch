@@ -6,7 +6,7 @@ Pitch is an agent skill that turns the project in your current folder into launc
 
 https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
-> **v0.3.1.** Fixes from the first real v0.3 run: a voice question on the plan card and keys kept outside the project, a shared runtime cache, side-effect-free `--help`, and two audit fixes (light themes, blank first frame). The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich). The v0.3 additions (`--ref`, archetypes, the new blocks, 16 music genres, Gemini 3.8 voices) are covered by the offline tests, not yet by a full end-to-end run. Codex and other agents read the same files but are untested.
+> **v0.3.2, one-shot reliability.** Fixes from real runs: voiced videos are built audio-first with a sync check, the stills audit now catches clipped and tiny layouts, terminal recordings are redacted, scratch files stay out of your repo, and a final gate runs before anything is reported done. The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich). The v0.3 additions (`--ref`, archetypes, the new blocks, 16 music genres, Gemini 3.8 voices) are covered by the offline tests, not yet by a full end-to-end run. Codex and other agents read the same files but are untested.
 
 ## Install
 
@@ -27,7 +27,7 @@ codex plugin marketplace add yasharth-0910/pitch && codex plugin add pitch@pitch
 
 Works live on web apps, static sites, CLIs and TUIs, libraries, local APIs and page-driven web games; for desktop, mobile, engines and hardware it uses your own recordings or screenshots.
 
-The first time you ask for a video, your agent runs `setup.py` and offers to install the renderer (Electron + GSAP, about 100 MB, into the skill folder only).
+The first time you ask for a video, your agent runs `setup.py` and offers to install the renderer (Electron + GSAP, about 100 MB, into a shared cache).
 
 ## Use it
 
@@ -38,7 +38,7 @@ The first time you ask for a video, your agent runs `setup.py` and offers to ins
 | `/reel-hype` | a Short and a teaser with wild motion |
 | `/reel-demo` | a calm, voiced walkthrough with chapters |
 
-Plain English works, no flags needed. Pitch maps the vibe to a look, music, voice and pacing, then shows a 5-line plan card before it builds:
+Plain English works, no flags needed. Pitch maps the vibe to a look, music, voice and pacing, then shows one short plan card before it builds:
 
 ```
 make a sick fast video for this
@@ -52,7 +52,7 @@ make it look like ./demo-output/ref.mp4
 - **Reference (`--ref`):** a local video, screenshots, or a link (only with your OK) as look and pacing inspiration. Pitch keeps frames and numbers only, never text from the source. Put outside recordings inside the project folder first (for example `demo-output/`), since paths must stay inside the project.
 - **Edits after a render:** "swap the song", "scene 3 is too slow", "calmer voice", "fix the typo", "now a 9:16 Short", "a README GIF". Pitch reruns only the stage that changed.
 
-Everything lands in `demo-output/`: the videos, a poster frame, thumbnails, subtitles, and a text file with title, description, chapters and tags.
+Finished files land in `demo-output/` (scratch files stay in pitch's cache): the videos, a poster frame, thumbnails, subtitles, and a text file with title, description, chapters and tags.
 
 ## What's inside
 
@@ -68,8 +68,9 @@ Everything lands in `demo-output/`: the videos, a poster frame, thumbnails, subt
 
 `voice.py --probe` reports every option (VoiceStudio, Gemini, ElevenLabs, system voice, your own recording, none) as ready or needs setup, plus where the keys file is (booleans only, never a key). Each video picks a voice and style for its look instead of reusing a default.
 
-**Where things live (v0.3.1).**
-- **Keys:** `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\pitch\.env` on Windows), never a project's `.env`. `python3 $SK/scripts/voice.py --init-env` creates it (folder `0700`, file `0600`, never overwrites) and prints the path; open it locally and paste a key after `GEMINI_API_KEY=` or `ELEVENLABS_API_KEY=`. The shell environment wins over the file. Symlinked files are refused.
+**Where things live.**
+- **Keys:** `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\pitch\.env` on Windows). `python3 $SK/scripts/voice.py --set-key gemini` (or `elevenlabs`) asks for the key without showing it and saves it there (file `0600`). `--init-env` creates the file with empty `GEMINI_API_KEY=` and `ELEVENLABS_API_KEY=` lines (never overwrites). Lookup order: shell environment, that file, a `./.env` in the current folder (read only, never written), an old skill `.env`. Empty values count as unset, symlinked files are refused, and `--probe` tells you if a key is still commented out.
+- **Scratch files** (captures, scenes, frames, voice clips and tries, spare music): `<cache>/pitch/work/<name>-<hash>`, one per project (`setup.py --work-dir .` prints it). `setup.py --clean-work` deletes them; `--clean --all` also prunes old runtimes.
 - **Render runtime** (Electron + GSAP, about 100 MB): shared by every project in `<cache>/pitch/runtime-<hash>` (`$XDG_CACHE_HOME`, else `~/Library/Caches` on macOS, `~/.cache` on Linux, `%LOCALAPPDATA%` on Windows). The hash covers the pinned versions, OS and CPU. Lookup order: `$PITCH_RUNTIME_DIR`, the shared cache, then an old `$SK/runtime/` (so v0.3.0 installs keep working). A project's `node_modules` is never used. `setup.py --clean` deletes stale `runtime-*` folders.
 - **History** of past looks and voices: `$XDG_STATE_HOME/pitch/history.md`, else `~/Library/Caches/pitch/history.md` (macOS), `~/.local/state/pitch/history.md` (Linux) or `%LOCALAPPDATA%\pitch\history.md`. `setup.py --history` prints it and copies the old `$SK/state/history.md` over once.
 
@@ -100,7 +101,7 @@ Everything lands in `demo-output/`: the videos, a poster frame, thumbnails, subt
 | npm packages (Electron, GSAP, pinned) | once, during setup |
 | a reference link's frames | only with `--allow-remote`, through `yt-dlp` you installed yourself (90 s / 50 MB cap) or a sandboxed screenshot |
 
-Nothing else: no telemetry. It skips `.env*` files and credentials, captures only localhost or local files in a sandboxed, in-memory browser, scans every capture for keys, tokens, emails and phone numbers, strips secrets from recorded commands, keeps paths inside the project (symlinks included), never follows redirects with an API key, and never commits, pushes or posts.
+Nothing else: no telemetry. It skips `.env*` files and credentials, captures only localhost or local files in a sandboxed, in-memory browser, scans every capture for keys, tokens, emails and phone numbers, strips secrets from recorded commands, redacts your home path and key shapes from terminal output (`--no-redact` to keep them), keeps paths inside the project (symlinks included), never follows redirects with an API key, and never commits, pushes or posts.
 
 ## Run the scripts yourself
 
@@ -108,15 +109,16 @@ Nothing else: no telemetry. It skips `.env*` files and credentials, captures onl
 
 | Command | Does |
 |---|---|
-| `python3 $SK/scripts/setup.py [--install] [--test] [--clean]` | check tools, install the renderer, test render, prune old runtimes |
+| `python3 $SK/scripts/setup.py [--install] [--test] [--clean] [--clean-work] [--work-dir .]` | check tools, install the renderer, test render, prune old runtimes and scratch folders |
 | `python3 $SK/scripts/ref.py <file \| folder \| URL> [--allow-remote]` | reference contact sheet and style numbers |
 | `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app |
 | `python3 $SK/scripts/term.py session.json` | record real terminal commands |
-| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop audit |
+| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop and layout audit (`--json`) |
 | `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only]` | render to mp4, or rebuild only its audio |
 | `uv run --no-project --with numpy python $SK/scripts/compose.py --genre phonk --seconds 22 --seed 4` | compose a soundtrack (`--list`) |
-| `python3 $SK/scripts/voice.py --probe \| --init-env \| --list-voices \| try \| speak` | voice-over |
-| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4` | voice over music, loudness-matched |
+| `python3 $SK/scripts/voice.py --probe \| --init-env \| --set-key \| --list-voices \| try \| speak` | voice-over |
+| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--scenes s.json]` | sync check, then voice over music, loudness-matched |
+| `python3 $SK/scripts/gate.py final.mp4 --type short --audit audit.json [--script s.json] [--repo .]` | the pass/fail check before delivery: video, loudness, sync, layout audit, subtitles, clean repo |
 
 ## Troubleshooting
 

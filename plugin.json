@@ -1,10 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "pitch",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Turn your project into honest, original videos made from the real product: a vertical Short, a teaser and a voiced demo, with a look designed for each project. Local first, no telemetry.",
   "author": { "name": "Yasharth Singh", "url": "https://github.com/yasharth-0910" },
-  "homepage": "https://github.com/yasharth-0910/pitch",
+  "homepage": "https://pitch.yasharth.xyz",
   "repository": "https://github.com/yasharth-0910/pitch",
   "license": "MIT",
   "keywords": ["video", "demo", "launch", "youtube", "shorts", "skill"]

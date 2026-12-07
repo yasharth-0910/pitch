@@ -1,20 +1,24 @@
 """The last check before a video is reported done. Python standard library, ffmpeg and ffprobe. Writes nothing.
 
 Usage: python3 gate.py <final.mp4> --audit <audit.json> (--type short|teaser|demo | --size WxH --fps N)
-                       [--script script.json] [--scenes scenes.json] [--srt file.srt] [--repo DIR]
+                       [--script script.json] [--scenes scenes.json] [--srt file.srt] [--repo DIR [--baseline FILE]]
+       python3 gate.py --snapshot-repo DIR --out $WORK/repo-baseline.json     (once, at the start of the run)
 Exit 0 only when everything passes:
   video   exists, not empty, ffprobe reads a video stream with the expected size and fps, duration above 0
   audio   when there is an audio stream: -16 to -12 LUFS, true peak at or under -1.0 dBTP
   sync    with --script (a voiced video): every VO clip inside its scene, no overlaps, no unmarked dead air
   stills  the audit.json written by `stills.cjs ... --audit` has no blocking problem and is newer than the scene
   srt     --srt, else <video name without -vo>.srt when it exists: ordered cues, none past the video
-  repo    with --repo, when DIR is in a git repo: no modified tracked files
+  repo    with --repo, when DIR is in a git repo: no modified tracked files. With --baseline (the snapshot taken at the
+          start), files the user had already modified are fine as long as the run left them exactly as they were;
+          a new modification, or a change to one of those files, still fails
 It also prints the command to ignore demo-output/ when git does not ignore it yet (a note, never a failure).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -61,10 +65,55 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
 
 
+def dirty(repo: Path) -> dict[str, str | None]:
+    """Modified tracked files: path relative to the repo root -> sha256 of its current content (None if deleted)."""
+    top = Path(git(repo, "rev-parse", "--show-toplevel").stdout.strip())
+    out = git(repo, "status", "--porcelain", "-z", "--untracked-files=no").stdout.split("\0")
+    files, skip = {}, False
+    for entry in out:
+        if skip or len(entry) < 4:
+            skip = False
+            continue
+        skip = entry[0] in "RC"  # a rename or copy is followed by its old path
+        f = top / entry[3:]
+        files[entry[3:]] = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
+    return files
+
+
+def repo_problems(repo: Path, baseline: Path | None) -> list[str]:
+    now = dirty(repo)
+    if baseline is None:
+        bad = sorted(now)
+        hint = "never revert the user's own edits: if these were there before the run, take a snapshot at the start " \
+               "(gate.py --snapshot-repo) and pass it with --baseline"
+    else:
+        try:
+            before = json.loads(baseline.read_text())["files"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return [f"cannot read {baseline}: take it at the start with gate.py --snapshot-repo DIR --out FILE"]
+        bad = sorted(f for f in now.keys() | before.keys() if now.get(f, "clean") != before.get(f, "clean"))
+        hint = "these changed during the run (files modified before it are fine if left as they were); never revert the user's own edits"
+    return bad and [f"{f}" + (" (was modified before the run, changed again)" if baseline and f in before and f in now
+                              else " (restored or committed during the run)" if baseline and f in before else "") for f in bad[:10]] + [hint]
+
+
 def main() -> None:
     if {"-h", "--help"} & set(sys.argv[1:]):
         print(__doc__)
         sys.exit(0)
+    if "--snapshot-repo" in sys.argv:
+        sp = argparse.ArgumentParser()
+        sp.add_argument("--snapshot-repo", type=Path, required=True)
+        sp.add_argument("--out", type=Path, required=True)
+        so = sp.parse_args()
+        if git(so.snapshot_repo, "rev-parse", "--is-inside-work-tree").returncode != 0:
+            so.out.write_text(json.dumps({"files": {}, "git": False}))
+            print(f"{so.snapshot_repo} is not in a git repo: nothing to snapshot")
+            return
+        files = dirty(so.snapshot_repo)
+        so.out.write_text(json.dumps({"files": files, "git": True}, indent=1))
+        print(f"wrote {so.out}: {len(files)} tracked file(s) already modified" + "".join(f"\n     {f}" for f in sorted(files)[:10]))
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("video", type=Path)
     ap.add_argument("--audit", type=Path, required=True)
@@ -75,6 +124,7 @@ def main() -> None:
     ap.add_argument("--scenes", type=Path)
     ap.add_argument("--srt", type=Path)
     ap.add_argument("--repo", type=Path)
+    ap.add_argument("--baseline", type=Path)
     o = ap.parse_args()
     want = dict(FORMATS[o.type]) if o.type else {}
     if o.size:
@@ -113,8 +163,7 @@ def main() -> None:
     if info and (o.srt or srt.exists()):
         check("srt", srt_problems(srt.read_text(), info["duration"]) if srt.is_file() else [f"{srt} is missing"])
     if o.repo and git(o.repo, "rev-parse", "--is-inside-work-tree").returncode == 0:
-        changed = git(o.repo, "status", "--porcelain", "--untracked-files=no").stdout.splitlines()
-        check("repo", changed[:10] and changed[:10] + ["never revert the user's own edits: if these were there before the run, say so and rerun without --repo"])
+        check("repo", repo_problems(o.repo, o.baseline))
         if git(o.repo, "check-ignore", "-q", "demo-output/").returncode != 0:
             print('NOTE demo-output/ is not ignored by git. To ignore it: echo "demo-output/" >> .gitignore')
     print(f"gate: {'FAILED (' + ', '.join(failed) + ')' if failed else 'passed'}")

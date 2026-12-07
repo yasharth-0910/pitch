@@ -22,6 +22,7 @@
   function canvas(z) {
     const s = document.getElementById("stage") || document.body;
     const c = document.createElement("canvas");
+    c.dataset.pitchLayer = "bg"; // texture and wipes, not content
     c.width = s.offsetWidth || innerWidth;
     c.height = s.offsetHeight || innerHeight;
     Object.assign(c.style, { position: "absolute", left: "0", top: "0", width: c.width + "px", height: c.height + "px",

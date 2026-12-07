@@ -17,6 +17,8 @@
 // -16 to -12 LUFS is brought to -14 the same way.
 // Fonts: frame 0 waits for document.fonts.ready; any font a text element names first but the page can't use prints a
 // FONT FALLBACK line (the render goes on, but the stills gate treats it as a failure).
+// The page must scale its stage into the window (the template's #fit wrapper; thumbnails and social cards too):
+// render.cjs opens it at half size and stops with NOT FITTED when a stage-sized box is not scaled.
 // Needs ffmpeg on PATH. No network: http pages must be on localhost.
 require("./help.cjs")(__filename);
 const { app, BrowserWindow } = require("electron");
@@ -26,6 +28,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const FONTCHECK = require("./fontcheck.cjs");
+const FITCHECK = require("./fitcheck.cjs");
+const srgbPNG = require("./srgb.cjs");
 
 const argv = process.argv.slice(2);
 const target = argv.find((a) => a.endsWith(".html") || a.startsWith("http"));
@@ -36,6 +40,7 @@ if (/^https?:/.test(url) && !["localhost", "127.0.0.1", "[::1]"].includes(new UR
 const base = target.startsWith("http") ? process.cwd() : path.dirname(path.resolve(target));
 const SCALE = 2;
 app.commandLine.appendSwitch("force-device-scale-factor", String(SCALE));
+app.commandLine.appendSwitch("force-color-profile", "srgb"); // pixels match the page's hex colors, whatever the display's profile
 
 function ffmpegDone(ff) {
   return new Promise((ok, no) => ff.on("close", (code) => (code === 0 ? ok() : no(new Error(`ffmpeg exited with ${code}`)))));
@@ -64,6 +69,8 @@ app.whenReady().then(async () => {
   const cfg = { fps: 30, audioFrom: 0, ...(await js("window.__render")) };
   win.setContentSize(Math.round(cfg.width / SCALE), Math.round(cfg.height / SCALE));
   await new Promise((r) => setTimeout(r, 600));
+  const unfit = await js(FITCHECK); // a stage laid out at full size would render zoomed in on its top-left corner
+  if (unfit) { console.error("NOT FITTED: " + unfit); app.exit(1); return; }
   const dur = await js("window.__duration");
   const from = opt("--from") ?? 0, to = Math.min(opt("--to") ?? dur, dur);
   const partial = from > 0 || opt("--to") != null;
@@ -75,7 +82,7 @@ app.whenReady().then(async () => {
   // After the page's own seek, wait two more frames: a page doing real work each frame (canvas grain, particles,
   // reactive moves) can otherwise hand back the previous frame, shifting the whole video by one.
   const settle = () => js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-  const shot = async (t, check = false) => { await js(`window.__seek(${t})`); await settle(); if (check) await fontcheck(); return (await win.webContents.capturePage()).toPNG(); };
+  const shot = async (t, check = false) => { await js(`window.__seek(${t})`); await settle(); if (check) await fontcheck(); return srgbPNG(await win.webContents.capturePage()); };
   if (opt("--still") != null) {
     const i = argv.indexOf("--out");
     const file = path.resolve(i >= 0 ? argv[i + 1] : path.resolve(base, cfg.out.replace(/\.mp4$/, "-still.png")));
@@ -101,7 +108,7 @@ app.whenReady().then(async () => {
     await new Promise((r) => setTimeout(r, 600));
     await pw.webContents.executeJavaScript(`window.__seek(${cfg.poster})`);
     await pw.webContents.executeJavaScript("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-    poster = (await pw.webContents.capturePage()).toPNG();
+    poster = srgbPNG(await pw.webContents.capturePage());
     pw.destroy();
     const jpg = spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "png", "-i", "-", "-vf", `scale=${cfg.width}:${cfg.height}`, "-q:v", "3", out.replace(/\.mp4$/, ".jpg")]);
     jpg.stdin.end(poster);

@@ -671,7 +671,7 @@ class MusicV3Tests(unittest.TestCase):
         probe = f"""
 import sys; sys.path.insert(0, {str(SCRIPTS)!r})
 import numpy as np, compose as c
-assert len(c.GENRES) == 16, len(c.GENRES)
+assert len(c.GENRES) == 17, len(c.GENRES)
 for g in ("house", "synthwave", "lofi", "cinematic", "hype", "chiptune", "calm", "bright"):
     assert g in c.GENRES, g
 for g in c.GENRES:
@@ -1731,6 +1731,41 @@ window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnim
         self.assertEqual(status, 1)
         self.assertIn("BLANK FRAME 0", [i["code"] for i in report["frames"][0]["issues"]])
 
+    def test_overlap_flags_and_opt_outs(self):
+        card = '<div class="a" style="left:20px;top:20px;width:200px;height:120px;background:#f2f0ea;color:#101418" {c}><span style="font-size:28px">Card</span></div>'
+        counter = '<div class="a" style="left:150px;top:90px;color:#e33" {n}>42</div>'
+        self.assertEqual(self.codes(card.format(c="") + counter.format(n="")), {"OVERLAP"})  # a counter printed over a card
+        self.assertEqual(self.codes(card.format(c="") + counter.format(n='data-pitch-overlap="ok"')), set())
+        self.assertEqual(self.codes(card.format(c='data-pitch-layer="bg"') + counter.format(n="")), set())
+        self.assertEqual(self.codes(card.format(c="") + counter.format(n="").replace("left:150px", "left:240px")), set())  # side by side
+        bar = '<div class="hero">Ship it</div><div class="a" style="left:0;right:0;top:{top}px;height:34px;background:#333;font-size:18px">build · test · ship</div>'
+        self.assertEqual(self.codes(bar.format(top=60)), {"OVERLAP"})  # a pipeline bar printed over the UI
+        self.assertEqual(self.codes(bar.format(top=146)), set())
+        tight = ('<div class="a" style="left:20px;top:20px;line-height:.82;font-size:56px"><div>Tight</div><div>lines</div></div>')
+        self.assertEqual(self.codes(tight), set())  # tight leading in one headline is not an overlap
+
+    def test_floating_overlay_and_dead_band(self):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=560x300:d=1", "-frames:v", "1", str(self.tmp / "shot.png")], check=True)
+        img = '<img class="a" src="shot.png" style="left:20px;top:15px;width:280px;height:150px">'
+        ring = '<div class="a" style="left:60px;top:60px;width:100px;height:30px;border:2px solid #e33" {}></div>'
+        self.assertEqual(self.codes(img), set())
+        self.assertEqual(self.codes(img + ring.format("")), {"FLOATING OVERLAY"})
+        self.assertEqual(self.codes(img + ring.format('data-pitch-overlay="ok"')), set())
+        line = '<div class="a" style="left:60px;top:100px;width:120px;height:2px;background:#e33"></div>'
+        self.assertEqual(self.codes(img + line), {"FLOATING OVERLAY"})  # a hand-placed underline on a PNG
+        strip = '<img class="a" src="shot.png" style="left:10px;top:10px;width:300px;height:60px" {}>'
+        status, report = self.audit(strip.format(""))
+        issues = [i for f in report["frames"][1:] for i in f["issues"] if i["code"] == "DEAD BAND"]
+        self.assertEqual(status, 1, report)
+        self.assertIn("bottom", issues[0]["detail"])
+        self.assertNotIn("DEAD BAND", self.codes(strip.format('data-pitch-minimal="true"')))
+
+    def test_unfitted_stage_is_flagged(self):
+        page = '<div style="width:640px;height:360px;background:#f2f0ea;color:#101418">Laid out at full size</div>'
+        self.assertIn("NOT FITTED", self.codes(page))
+        fitted = '<div style="width:640px;height:360px;transform:scale(.5);transform-origin:0 0;background:#f2f0ea;color:#101418">Scaled</div>'
+        self.assertNotIn("NOT FITTED", self.codes(fitted))
+
     def test_render_brings_quiet_music_into_range(self):
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=4:r=48000", "-af", "volume=-12dB", "-ac", "2", str(self.tmp / "m.wav")], check=True)
         (self.tmp / "p.html").write_text("""<!doctype html><html><body><script>window.__render = { width: 160, height: 90, fps: 10, out: "o.mp4", music: "m.wav" };
@@ -1806,6 +1841,33 @@ class V032GateTests(unittest.TestCase):
         (self.repo / "README.md").write_text("changed\n")
         self.assertIn("README.md", self.fails("repo"))
 
+    def test_baseline_ignores_earlier_edits_and_catches_new_ones(self):
+        (self.repo / "a.txt").write_text("a\n")
+        for args in (["add", "a.txt"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"]):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+        (self.repo / "README.md").write_text("the user's own edit\n")  # dirty before the run
+        base = self.tmp / "repo-baseline.json"
+        r = run_script("gate.py", "--snapshot-repo", self.repo, "--out", base)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(list(json.loads(base.read_text())["files"]), ["README.md"])
+        self.assertIn("README.md", self.fails("repo"))  # without the baseline, the user's edit fails
+        r = self.gate("--baseline", base)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS repo", r.stdout)
+        (self.repo / "a.txt").write_text("changed by the run\n")
+        out = self.fails("repo", extra=("--baseline", base))
+        self.assertIn("a.txt", out)
+        self.assertNotIn("README.md", out)
+        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q", "a.txt"], check=True)
+        (self.repo / "README.md").write_text("the user's own edit, then changed again\n")
+        self.assertIn("README.md (was modified before the run, changed again)", self.fails("repo", extra=("--baseline", base)))
+        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q", "README.md"], check=True)
+        self.assertIn("README.md (restored or committed during the run)", self.fails("repo", extra=("--baseline", base)))
+        self.assertIn("cannot read", self.fails("repo", extra=("--baseline", self.tmp / "missing.json")))
+        outside = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        r = run_script("gate.py", "--snapshot-repo", outside, "--out", outside / "b.json")
+        self.assertEqual((r.returncode, json.loads((outside / "b.json").read_text())), (0, {"files": {}, "git": False}))
+
     def test_voiced_sync(self):
         script = self.tmp / "short.json"
         vo = self.tmp / "short-vo"
@@ -1833,6 +1895,260 @@ class V032ManifestTests(unittest.TestCase):
             self.assertEqual(m["homepage"], "https://pitch.yasharth.xyz")
             self.assertEqual(m["repository"], "https://github.com/yasharth-0910/pitch")
             self.assertEqual(m["license"], "MIT")
+
+    def test_icons_and_manifest_paths(self):
+        load = lambda p: json.loads((ROOT / p).read_text())  # noqa: E731
+        for icon in (ROOT / "assets" / "logo.png", ROOT / ".claude-plugin" / "icon.png"):
+            head = icon.read_bytes()[:26]
+            self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n", icon)
+            self.assertEqual(head[12:16], b"IHDR")
+            self.assertEqual((int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")), (512, 512), icon)
+            self.assertEqual(head[25], 6, icon)  # RGBA: the rounded corners are transparent
+        codex = load(".codex-plugin/plugin.json")
+        self.assertEqual(codex["interface"]["logo"], "./assets/logo.png")
+        self.assertEqual(codex["interface"]["composerIcon"], "./assets/logo.png")
+        self.assertEqual(codex["interface"]["displayName"], "pitch")  # existing fields kept
+        for m in ("plugin.json", ".claude-plugin/plugin.json"):
+            self.assertTrue((ROOT / load(m)["icon"]).is_file(), m)
+        if shutil.which("claude"):
+            r = subprocess.run(["claude", "plugin", "validate", str(ROOT)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+REGION_HARNESS = r"""
+const { app, BrowserWindow } = require("electron");
+const { pathToFileURL } = require("node:url");
+app.commandLine.appendSwitch("force-device-scale-factor", "1");
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 640, height: 360, useContentSize: true, show: false, paintWhenInitiallyHidden: true,
+    webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  const errors = [];
+  win.webContents.on("console-message", (e) => { if (e.level === "error") errors.push(e.message); });
+  await win.loadURL(pathToFileURL(process.argv[2]).href);
+  const js = (s) => win.webContents.executeJavaScript(s);
+  await js("window.__ready");
+  const [times, regions] = JSON.parse(process.argv[3]);
+  // For each time and region [x, y, w, h] (CSS px): the share of bright pixels in its top, bottom, left and right
+  // halves, and the RGB at its center.
+  const out = [];
+  for (const t of times) {
+    await js(`window.__seek(${t})`);
+    await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    const img = await win.webContents.capturePage(), k = img.getSize().width / 640, bm = img.toBitmap(), W = img.getSize().width;
+    const px = (x, y) => { const i = (Math.round(y * k) * W + Math.round(x * k)) * 4; return [bm[i + 2], bm[i + 1], bm[i]]; };
+    out.push(regions.map(([x, y, w, h]) => {
+      const share = (x0, y0, x1, y1) => { let n = 0, b = 0; for (let yy = y0; yy < y1; yy += 2) for (let xx = x0; xx < x1; xx += 2) { n++; const [r, g, bl] = px(xx, yy); if (r + g + bl > 600) b++; } return b / n; };
+      return { top: share(x, y, x + w, y + h / 2), bottom: share(x, y + h / 2, x + w, y + h), left: share(x, y, x + w / 2, y + h),
+               right: share(x + w / 2, y, x + w, y + h), center: px(x + w / 2, y + h / 2) };
+    }));
+  }
+  console.log(JSON.stringify({ out, errors }));
+  app.quit();
+}).catch((e) => { console.log(JSON.stringify({ fatal: e.message })); app.exit(1); });
+"""
+
+
+def png_size(p: Path) -> tuple[int, int]:
+    b = p.read_bytes()[16:24]
+    return int.from_bytes(b[:4], "big"), int.from_bytes(b[4:], "big")
+
+
+def rgb_at(p: Path, x: int, y: int) -> tuple[int, int, int]:
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(p), "-vf", f"crop=1:1:{x}:{y}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    return raw[0], raw[1], raw[2]
+
+
+def near(got: tuple[int, int, int], want: tuple[int, int, int], tol: int = 40) -> bool:
+    """Same color within tol per channel."""
+    return all(abs(g - w) <= tol for g, w in zip(got, want))
+
+
+def greener(plain: Path, marked: Path) -> int:
+    """Pixels whose green channel rose by more than 40 between two same-size captures."""
+    a, b = (subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(p), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+            for p in (plain, marked))
+    return sum(1 for i in range(1, min(len(a), len(b)), 3) if b[i] - a[i] > 40)
+
+
+class V033ReliabilityTests(unittest.TestCase):
+    """Fixes from the Pragya dogfood run: mask reveals, flashes on dark, component capture and marks, fitted thumbnails, editorial music."""
+
+    def setUp(self):
+        self.e = electron()
+        if not self.e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        gsap = SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js"
+        if not gsap.exists():
+            gsap = Path(subprocess.run([sys.executable, str(SCRIPTS / "setup.py"), "--gsap"], capture_output=True, text=True).stdout.strip())
+        shutil.copy(gsap, self.tmp / "gsap.min.js")
+        shutil.copy(SK / "blocks" / "motion.js", self.tmp)
+
+    def regions(self, body: str, script: str, times: list[float], regions: list[list[int]], bg: str = "#000") -> list[list[dict]]:
+        (self.tmp / "p.html").write_text(f"""<!doctype html><html><body style="margin:0;background:{bg}"><div id="stage" style="position:relative;width:640px;height:360px;overflow:hidden;background:{bg}">{body}</div>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script>
+const tl = gsap.timeline({{ paused: true }}); {script} tl.set({{}}, {{}}, 4);
+window.__ready = Promise.resolve(true);
+window.__seek = (t) => {{ tl.seek(t, false); Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); }};
+</script></body></html>""")
+        (self.tmp / "h.cjs").write_text(REGION_HARNESS)
+        r = subprocess.run([self.e, str(self.tmp / "h.cjs"), str(self.tmp / "p.html"), json.dumps([times, regions])], capture_output=True, text=True, timeout=120)
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", got, got)
+        self.assertEqual(got["errors"], [])
+        return got["out"]
+
+    def test_mask_reveals_are_partly_visible_mid_transition(self):
+        boxes = {"up": [20, 20, 280, 150], "down": [340, 20, 280, 150], "left": [20, 190, 280, 150], "right": [340, 190, 280, 150]}
+        body = "".join(f'<div id="{d}" style="position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;background:#fff"></div>' for d, (x, y, w, h) in boxes.items())
+        script = "".join(f'Motion.maskIn(tl, "#{d}", 1, {{ dir: "{d}", dur: 1, ease: "none" }});' for d in boxes)
+        before, mid, after = self.regions(body, script, [0.9, 1.5, 2.2], list(boxes.values()))
+        lead = {"up": "bottom", "down": "top", "left": "left", "right": "right"}   # the half the edge uncovers first
+        trail = {"up": "top", "down": "bottom", "left": "right", "right": "left"}
+        for i, d in enumerate(boxes):
+            with self.subTest(d):
+                self.assertTrue(all(before[i][k] < 0.02 for k in ("top", "bottom", "left", "right")), before[i])  # hidden before
+                self.assertGreater(mid[i][lead[d]], 0.9, mid[i])   # half way: the leading half is revealed...
+                self.assertLess(mid[i][trail[d]], 0.1, mid[i])     # ...and the trailing half is not yet
+                self.assertTrue(all(after[i][k] > 0.98 for k in ("top", "bottom", "left", "right")), after[i])
+
+    def test_colored_flash_on_dark_never_goes_muddy(self):
+        bg = (0x12, 0x14, 0x17)
+        body = '<div style="position:absolute;left:40px;top:40px;font:700 60px Georgia,serif;color:#f2f0ea">Ink</div>'
+        times = [round(0.95 + i / 30, 4) for i in range(10)]
+        out = self.regions(body, 'Motion.flash(tl, 1, { color: "#ffb000" });', times, [[300, 150, 40, 40]], bg="#121417")
+        luma = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]  # noqa: E731
+        seen = []
+        for t, [reg] in zip(times, out):
+            c = reg["center"]
+            near_bg = max(abs(c[k] - bg[k]) for k in range(3)) <= 6
+            seen.append(luma(c))
+            self.assertTrue(near_bg or luma(c) >= 120, f"t={t}: muddy mid-tone {c}")
+        self.assertGreater(max(seen), 120)                  # the flash did show
+        self.assertLess(luma(out[-1][0]["center"]), 30)     # and it is gone after
+        # A white flash still fades (grey over ink is clean), and a colored one on a light surface fades too.
+        white = self.regions(body, 'Motion.flash(tl, 1, { color: "#fff", dur: 0.3 });', [1.1], [[300, 150, 40, 40]], bg="#121417")
+        self.assertTrue(40 < luma(white[0][0]["center"]) < 220, white)
+        light = self.regions(body, 'Motion.flash(tl, 1, { color: "#ffb000", dur: 0.3 });', [1.1], [[300, 150, 40, 40]], bg="#f4efe6")
+        self.assertNotEqual(light[0][0]["center"], [0xf4, 0xef, 0xe6], light)
+
+    def capture(self, shots: list[dict], *flags: str, height: int = 300) -> subprocess.CompletedProcess:
+        (self.tmp / "s.html").write_text("""<!doctype html><html><body style="margin:0;background:#202020;font:24px sans-serif;color:#fff">
+<div style="height:900px"></div>
+<div id="card" style="margin-left:40px;width:300px;height:180px;background:#3060ff">Pro <span id="hi">plan</span> <s-x id="old">$20</s-x> <span id="ul">now</span></div>
+<div style="height:400px"></div>
+<div id="tall" style="margin-left:20px;width:200px;height:500px;background:#ff3060">tall</div>
+<div style="height:600px"></div></body></html>""")
+        (self.tmp / "shots.json").write_text(json.dumps({"width": 400, "height": height, "shots": shots}))
+        return subprocess.run([self.e, str(SCRIPTS / "capture.cjs"), str(self.tmp / "shots.json"), *flags], capture_output=True, text=True, timeout=120)
+
+    def test_capture_selector_crops_the_component_with_padding(self):
+        r = self.capture([{"url": "s.html", "out": "card.png", "selector": "#card", "pad": 10, "wait": 200},
+                          {"url": "s.html", "out": "flag.png", "wait": 200},
+                          {"url": "s.html", "out": "tall.png", "selector": "#tall", "wait": 200},
+                          {"url": "s.html", "out": "none.png", "selector": "#nope", "wait": 200}], "--selector", "#card", "--pad", "0")
+        self.assertIn("captured card.png", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(png_size(self.tmp / "card.png"), (640, 400))    # (300 + 2 * 10) x (180 + 2 * 10) at 2x
+        self.assertTrue(near(rgb_at(self.tmp / "card.png", 6, 6), (0x20, 0x20, 0x20), 1))  # the padding is the page
+        self.assertTrue(near(rgb_at(self.tmp / "card.png", 600, 360), (0x30, 0x60, 0xff), 1))  # the whole card, nothing sliced
+        self.assertTrue(near(rgb_at(self.tmp / "card.png", 30, 370), (0x30, 0x60, 0xff), 1))
+        self.assertEqual(png_size(self.tmp / "flag.png"), (600, 360))    # the command line default, pad 0
+        self.assertEqual(png_size(self.tmp / "tall.png"), (400, 1000))   # taller than the window (pad 0 from the flag): it grew to fit
+        self.assertTrue(near(rgb_at(self.tmp / "tall.png", 200, 980), (0xff, 0x30, 0x60), 1))
+        self.assertIn('skipped none.png: nothing visible matches "#nope"', r.stdout)
+        self.assertFalse((self.tmp / "none.png").exists())
+
+    def test_capture_marks_are_drawn_on_the_live_page(self):
+        r = self.capture([{"url": "s.html", "out": "plain.png", "selector": "#card", "wait": 200},
+                          {"url": "s.html", "out": "hi.png", "selector": "#card", "highlight": "#hi", "wait": 200},
+                          {"url": "s.html", "out": "st.png", "selector": "#card", "strike": "#old", "underline": ["#ul"], "wait": 200},
+                          {"url": "s.html", "out": "miss.png", "selector": "#card", "strike": "#gone", "wait": 200},
+                          {"url": "s.html", "out": "bad.png", "selector": "#card", "highlight": "#hi", "accent": "green", "wait": 200}],
+                         "--accent", "#00ff00")
+        self.assertIn("captured hi.png", r.stdout, r.stdout + r.stderr)
+        plain = self.tmp / "plain.png"
+        hi = greener(plain, self.tmp / "hi.png")
+        self.assertGreater(hi, 2000)                                    # a marker highlight behind "plan"
+        self.assertGreater(greener(plain, self.tmp / "st.png"), 150)    # a line through "$20" and one under "now"
+        self.assertIn("skipped miss.png: nothing matches --strike #gone", r.stdout)
+        self.assertIn("skipped bad.png: accent must be a #rrggbb color", r.stdout)
+        r = self.capture([{"url": "s.html", "out": "cli.png", "selector": "#card", "wait": 200}], "--highlight", "#hi", "--highlight", "#ul",
+                         "--accent", "#00ff00")
+        self.assertGreater(greener(plain, self.tmp / "cli.png"), hi * 1.3)  # both flags, as defaults for every shot
+
+    def thumb_page(self, w: int, h: int) -> Path:
+        d = self.tmp / f"thumb{w}"
+        shutil.copytree(SK / "template", d)
+        shutil.copy(self.tmp / "gsap.min.js", d)
+        shutil.copy(self.tmp / "motion.js", d)
+        (d / "shots").mkdir()
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:d=1", "-frames:v", "1", str(d / "shots" / "main.png")], check=True)
+        js = (d / "scene.js").read_text().replace("width: 1080, height: 1920", f"width: {w}, height: {h}").replace('music: "music.m4a"', "music: null")
+        (d / "scene.js").write_text(js)
+        html = (d / "scene.html").read_text().replace('<div id="end"', '<div id="corner" class="abs" style="right:0;bottom:0;width:10%;height:10%;background:#f00"></div><div id="end"')
+        (d / "scene.html").write_text(html)
+        return d / "scene.html"
+
+    def test_thumbnails_and_social_cards_use_the_fit_wrapper(self):
+        for w, h in ((1280, 720), (1200, 630)):
+            with self.subTest(f"{w}x{h}"):
+                out = self.tmp / f"t{w}.png"
+                r = subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(self.thumb_page(w, h)), "--still", "0", "--out", str(out)],
+                                   capture_output=True, text=True, timeout=120)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(png_size(out), (w, h))
+                self.assertTrue(near(rgb_at(out, w - 20, h - 20), (0xff, 0, 0), 8))       # the stage's bottom-right corner is in the picture
+                self.assertTrue(near(rgb_at(out, w - w // 10 - 20, h - 20), (0x80, 0x80, 0x80), 8))  # and the stage beside it
+        bare = self.tmp / "bare.html"  # laid out at full size with no wrapper: would come out zoomed in
+        bare.write_text("""<!doctype html><html><body style="margin:0"><div style="width:1280px;height:720px;background:#808080">thumb</div><script>
+window.__render = { width: 1280, height: 720, fps: 30, out: "x.mp4" }; window.__duration = 1; window.__ready = Promise.resolve(true);
+window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(bare), "--still", "0", "--out", str(self.tmp / "bare.png")], capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("NOT FITTED", r.stderr)
+        self.assertFalse((self.tmp / "bare.png").exists())
+
+    def test_colors_are_exact_srgb_in_capture_stills_and_render(self):
+        swatch = '<div style="display:flex;height:100%"><div style="flex:1;background:#ff0000"></div><div style="flex:1;background:#ec6636"></div><div style="flex:1;background:#121417"></div></div>'
+        want = [(0xff, 0, 0), (0xec, 0x66, 0x36), (0x12, 0x14, 0x17)]
+        (self.tmp / "sw.html").write_text(f"""<!doctype html><html><body style="margin:0;height:100vh">{swatch}<script>
+window.__render = {{ width: 600, height: 200, fps: 10, out: "o.mp4" }}; window.__duration = 1; window.__ready = Promise.resolve(true);
+window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));</script></body></html>""")
+        (self.tmp / "shots.json").write_text(json.dumps({"width": 600, "height": 200, "shots": [{"url": "sw.html", "out": "cap.png", "wait": 200}]}))
+        subprocess.run([self.e, str(SCRIPTS / "capture.cjs"), str(self.tmp / "shots.json")], capture_output=True, text=True, timeout=120)
+        subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "sw.html"), str(self.tmp / "st"), "0.5"], capture_output=True, text=True, timeout=120)
+        subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(self.tmp / "sw.html"), "--still", "0", "--out", str(self.tmp / "still.png")],
+                       capture_output=True, text=True, timeout=120)
+        for f in (self.tmp / "cap.png", self.tmp / "st" / "s-0.5.png", self.tmp / "still.png"):
+            w = png_size(f)[0]
+            self.assertNotIn(b"iCCP", f.read_bytes()[:4096], f)  # untagged: read as sRGB everywhere
+            for i, c in enumerate(want):
+                with self.subTest(f"{f.name} {c}"):
+                    self.assertTrue(near(rgb_at(f, w * (2 * i + 1) // 6, 20), c, 1), rgb_at(f, w * (2 * i + 1) // 6, 20))
+
+    @unittest.skipUnless(shutil.which("uv"), "uv not installed")
+    def test_editorial_music_is_warm_and_restrained(self):
+        probe = f"""
+import sys; sys.path.insert(0, {str(SCRIPTS)!r})
+import numpy as np, compose as c
+def bands(a):
+    s = np.abs(np.fft.rfft(a.mean(axis=1))) ** 2; f = np.fft.rfftfreq(len(a), 1 / c.SR)
+    return s[f > 3000].sum() / s.sum(), s[(f > 100) & (f < 400)].sum() / s.sum()
+ed = [c.compose("editorial", 12, 3, None, "A", None, seed) for seed in (1, 2, 3)]
+for a, cues in ed:
+    assert cues["variation"]["lead"] in ("keys", "warm"), cues["variation"]  # never plucks, bells or chip squares
+    assert cues["bpm"] == 92, cues["bpm"]
+hi, mid = bands(ed[0][0])
+for other in ("breakbeat", "ambient-pulse", "chiptune"):
+    ohi, omid = bands(c.compose(other, 12, 3, None, "A", None, 1)[0])
+    assert hi < ohi / 4 and mid > omid, (other, hi, ohi, mid, omid)
+assert not np.array_equal(ed[0][0], ed[1][0])
+print("ok")
+"""
+        p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", probe], capture_output=True, text=True, timeout=600)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("`editorial`", (SK / "recipes" / "music.md").read_text())
 
 
 if __name__ == "__main__":

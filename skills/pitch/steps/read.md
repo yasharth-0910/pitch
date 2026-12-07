@@ -2,6 +2,8 @@
 
 Read it three ways: as a new user, as an engineer, and as its author.
 
+**First, before touching anything:** if `$WORK/repo-baseline.json` doesn't exist yet, take it now with `python3 $SK/scripts/gate.py --snapshot-repo . --out $WORK/repo-baseline.json`. It records the tracked files the user already had modified (a local `.gitignore` edit, work in progress), so the final gate can tell their edits from this run's. Never revert or "clean up" those files.
+
 - **Product:** README, docs, website folder, manifests, entry points, routes and screens, CLI commands, examples, tests that show real use.
 - **Vision and status:** roadmap, changelog, decision records, design docs, TODOs in the code, local benchmark or eval reports, and the git log (read only: the first and the most recent commits).
 - **Identity:** exact colors and fonts from its CSS or theme, the logo, the name and what it means, the tagline, its own copy and tone, and the visual world of its subject and its users.

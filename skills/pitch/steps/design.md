@@ -35,7 +35,7 @@ Strict three-color systems: `ink` (darkest), `paper` (lightest), one `accent`, u
 | Archetype | Ink / paper / accent | Type (display, text) | Signature motif | Pacing curve | Music | Voice + style |
 |---|---|---|---|---|---|---|
 | `hardware-clean` | `#0e0f11` / `#fafafa` / `#2f6bff` | `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` 600 / 400 | `blocks/wall.js` 3D screenshot staging, slow `dolly`, soft depth | long holds (2.5 to 3.5 s) with one quick reveal | `ambient-pulse`, `calm` | `Algieba`, "calm, warm, precise" |
-| `swiss-editorial` | `#111111` / `#f4f1ea` / `#e2412f` | `"Helvetica Neue", Helvetica, Arial, sans-serif` 700 at -0.02em; numbers and quotes in `"Instrument Serif"` (bundled) | a strict 12-column grid, `blocks/polarity.js` flips, `01 / 03` counters for real sequences only, `maskIn` wipes | measured: 1.6 to 2.4 s shots, cuts on bar lines | `minimal-tech`, `ambient-pulse` | `Schedar`, "even, measured, precise" |
+| `swiss-editorial` | `#111111` / `#f4f1ea` / `#e2412f` | `"Helvetica Neue", Helvetica, Arial, sans-serif` 700 at -0.02em; numbers and quotes in `"Instrument Serif"` (bundled) | a strict 12-column grid, `blocks/polarity.js` flips, `01 / 03` counters for real sequences only, `maskIn` wipes | measured: 1.6 to 2.4 s shots, cuts on bar lines | `editorial`, `minimal-tech` | `Schedar`, "even, measured, precise" |
 | `terminal-noir` | `#0d1110` / `#d8e0dc` / `#39ff88` | `"JetBrains Mono"` (bundled), 300 to 800, for both | real `term.py` recordings, `typeIn`, a block cursor, faint scanline `grain` | slow burn, then fast cuts after the drop | `dnb`, `minimal-tech` | `Iapetus`, "clear, low, deadpan" |
 | `kinetic-mono` | `#000000` / `#ffffff` / `#ffd400` | `"Space Grotesk"` (bundled) 700, uppercase, tight, frame-filling; `"JetBrains Mono"` for labels | type slams and marquees, black/white `polarity.js` flips on beats | 0.5 to 0.9 s slams on beats, one 2 s proof hold per section | `phonk`, `uk-garage`, `hype` | `Fenrir`, "fast, punchy, grinning"; or none |
 | `brutalist-pixel` | `#0b0b0c` / `#e9e6df` / `#ff3b1f` | `"Silkscreen"` (bundled) uppercase for short display words; `"JetBrains Mono"` (bundled) for everything else | `blocks/dither.js` wipes and a floor field, hard 2 px rules, a chunky block cursor | punchy: 0.8 s slams early, 1.8 s proof beats, one held 3 s result | `breakbeat`, `chiptune` | Gemini `Algenib`, "dry, low, quick"; or none |
@@ -57,7 +57,15 @@ These read as AI-made templates. Never ship them, whatever the motion level:
 - the same layout in two consecutive scenes;
 - the older defaults below (cream + serif + terracotta, near-black + one neon, decorative gradient washes...).
 
-`stills.cjs --audit` checks contrast, emptiness, repeated layouts, purple glow and uniform pacing, plus clipped edges, cut-off text and an undersized hero (`steps/check.md`). Design for it: size the hero to the frame, and mark intended bleed with `data-pitch-bleed="true"` and an intentionally sparse card with `data-pitch-minimal="true"` (`steps/build.md`).
+`stills.cjs --audit` checks contrast, emptiness, repeated layouts, purple glow and uniform pacing, plus clipped edges, cut-off text, an undersized hero, overlapping elements, marks floated over screenshots and screenshot frames with a big empty band (`steps/check.md`). Design for it: size the hero to the frame, keep foreground things clear of each other and of persistent bars, crop screenshots to the component, and mark intended bleed, sparse cards and backdrops with the opt-outs in `steps/build.md`.
+
+**Flashes on dark looks:** a colored flash fading over a dark frame passes through muddy browns and olives. `Motion.flash` screens a saturated color on and cuts it on dark surfaces; for your own transitions use the same (a brief screen-blended peak, or a hard cut), never a slow mid-alpha warm wash over ink.
+
+## Editing rules (every type)
+
+- **No spoilers:** a montage or cold open never shows a card, number or screen that a later scene reveals. Tease with something else.
+- **One hero card:** the exact same headline card appears at most once before the end card. A callback changes the words, the crop or the layout.
+- **Readable UI cuts:** a cut that shows a UI screenshot or terminal stays on screen at least 0.6 s, longer if it has text to read. Faster flashes of UI read as noise.
 
 ## `short` layout floor (1080x1920, hard rules)
 

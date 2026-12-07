@@ -18,10 +18,10 @@ Render thumbnails and the social card with `render.cjs <page> --still <t> --out 
 ## Gate (mandatory, per video)
 
 ```bash
-python3 $SK/scripts/gate.py $OUT/<type>-vo.mp4 --type <type> --audit $WORK/audit-<type>/audit.json --script $WORK/<type>.json --repo .
+python3 $SK/scripts/gate.py $OUT/<type>-vo.mp4 --type <type> --audit $WORK/audit-<type>/audit.json --script $WORK/<type>.json --repo . --baseline $WORK/repo-baseline.json
 ```
 
-Unvoiced: pass `$OUT/<type>.mp4` and drop `--script`. Don't report the video as done until it prints `gate: passed`. Fix what failed and run it again. If it says tracked files are modified and they were the user's own edits from before, never revert them: rerun without `--repo` and say so.
+Unvoiced: pass `$OUT/<type>.mp4` and drop `--script`. Don't report the video as done until it prints `gate: passed`. Fix what failed and run it again. With `--baseline`, files the user had modified before the run pass as long as the run left them exactly as they were; a new modification, or a further change to one of theirs, fails. Never revert the user's own edits. If the baseline is missing (the snapshot was skipped), say so in the report instead of dropping `--repo`.
 
 ## Then
 

@@ -18,7 +18,8 @@ const sfx = (name, at, gain = 0.8) => SFX.push({ name, t: at, gain });
 const b = (n) => n * BEAT;                      // beat n of the video
 const $ = (s) => document.querySelector(s);
 
-// Fit the stage into whatever window shows it.
+// Fit the stage into whatever window shows it. render.cjs and stills.cjs open pages at half size, so every page
+// (thumbnails and social cards too) keeps this wrapper; without it they stop with NOT FITTED.
 const fitBox = $("#fit"), stage = $("#stage");
 Object.assign(fitBox.style, { width: CONFIG.width + "px", height: CONFIG.height + "px" });
 Object.assign(stage.style, { width: CONFIG.width + "px", height: CONFIG.height + "px" });
@@ -55,7 +56,9 @@ function crop(pw, ph, iw, ih, r, extra = 0.95) {
 }
 const show = (shotSel, key) => gsap.timeline().set(`${shotSel} img`, { opacity: 0 }).set(`${shotSel} img[data-k="${key}"]`, { opacity: 1 });
 // Box for a mark (outline, highlight, underline, glow: whatever the design pass picked) around a region of a
-// screenshot, in image pixels. Put the mark inside the .shot so it moves with the camera.
+// screenshot, in image pixels. Put the mark inside the .shot so it moves with the camera. Prefer drawing the mark on
+// the live page at capture (capture.cjs --highlight / --strike / --underline): the audit flags a painted line or ring
+// over a screenshot as FLOATING OVERLAY unless it carries data-pitch-overlay="ok".
 const ringAt = (r, iw, ih, pad = 8) => ({ left: r[0] * iw - pad, top: r[1] * ih - pad, width: r[2] * iw + 2 * pad, height: r[3] * ih + 2 * pad });
 // Typing: reveal the text of el character by character from time `at`, `cps` characters a second.
 function typeIn(tl, sel, at, cps = 28) {

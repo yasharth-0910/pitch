@@ -45,6 +45,7 @@
       const cursor = svg(28, 34, `<path d="M3 2 L3 27 L9.5 21 L14 31 L18.5 29 L14 19.5 L23 19.5 Z" fill="${th.ink}" stroke="${th.field}" stroke-width="2" stroke-linejoin="round"/>`);
       Object.assign(cursor.style, { position: "absolute", left: "0", top: "0", zIndex: "20", transformOrigin: "3px 2px", opacity: "0", pointerEvents: "none" });
       const ripple = div({ position: "absolute", left: "0", top: "0", width: "0", height: "0", borderRadius: "50%", border: `3px solid ${th.accent}`, zIndex: "19", opacity: "0", pointerEvents: "none" });
+      [ripple, cursor].forEach((n) => Object.assign(n.dataset, { pitchOverlap: "ok", pitchOverlay: "ok" })); // on top of the page on purpose
       el.append(ripple, cursor);
 
       const keys = [];

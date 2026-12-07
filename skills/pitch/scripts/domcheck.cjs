@@ -1,5 +1,6 @@
 // Run inside the page by stills.cjs --audit after a seek: real bounding boxes, in CSS pixels of the viewport.
-// Returns [{ code, detail }] for EDGE CLIPPED, TEXT OVERFLOW and UNDERSIZED HERO.
+// Returns { minimal, shot, found: [{ code, detail }] } for EDGE CLIPPED, TEXT OVERFLOW, UNDERSIZED HERO, OVERLAP and
+// FLOATING OVERLAY. shot: a screenshot (<img>) is on screen, for the pixel DEAD BAND check in stills.cjs.
 module.exports = `(() => {
   const W = innerWidth, H = innerHeight, TOL = 2, found = [], union = [];
   const shown = (el) => {
@@ -48,6 +49,65 @@ module.exports = `(() => {
       if (cut) found.push({ code: "TEXT OVERFLOW", detail: label(el) });
     }
   }
+  // OVERLAP: two distinct foreground things (text, a picture, a painted card or bar) covering each other, like a
+  // counter printed over a card or a bottom bar over the UI. A thing never conflicts with its own ancestors or
+  // descendants. Opt out with data-pitch-overlap="ok" (meant to sit on top) or data-pitch-layer="bg" (a backdrop).
+  const area = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
+  const meet = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+  const onFrame = (r) => meet(r, { left: 0, top: 0, right: W, bottom: H });
+  const optedOut = (el) => el.closest('[data-pitch-overlap="ok"], [data-pitch-layer="bg"]');
+  const MEDIA = "img, video, canvas, svg";
+  const hasContent = (el) => el.querySelector(MEDIA) || [el, ...el.querySelectorAll("*")].some((c) => textRects(c).length);
+  const items = [];
+  for (const el of all) {
+    if (el === document.body || el === document.documentElement || optedOut(el)) continue;
+    const s = getComputedStyle(el), tag = el.tagName.toUpperCase();
+    const own = textRects(el).map((r) => { const h = (r.bottom - r.top) * 0.15; // glyph ink, not the line box: tight leading is fine
+      return onFrame(visiblePart(el, { left: r.left, top: r.top + h, right: r.right, bottom: r.bottom - h })); }).filter((r) => area(r) > 0);
+    let kind = null, r = null;
+    if (own.length) {
+      kind = "text";
+      r = { left: Math.min(...own.map((x) => x.left)), top: Math.min(...own.map((x) => x.top)), right: Math.max(...own.map((x) => x.right)), bottom: Math.max(...own.map((x) => x.bottom)) };
+    } else {
+      const box = el.getBoundingClientRect();
+      if (covers(box)) continue; // full-frame backgrounds and effect layers
+      const painted = /^(IMG|VIDEO|CANVAS|SVG)$/.test(tag) || s.backgroundImage !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor) ||
+        ["Top", "Right", "Bottom", "Left"].some((k) => parseFloat(s["border" + k + "Width"]) > 0 && s["border" + k + "Style"] !== "none") ||
+        (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none";
+      if (!painted) continue;
+      kind = /^(IMG|VIDEO|CANVAS)$/.test(tag) ? "media" : tag === "SVG" && el.querySelector("text") ? "text" : !hasContent(el) ? "mark" : "box";
+      r = onFrame(visiblePart(el.parentElement, box));
+    }
+    if (area(r) > W * H * 0.0004 || (kind === "mark" && area(r) > 0)) items.push({ el, kind, r }); // a thin underline still counts
+  }
+  const pairs = new Set();
+  for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+    const a = items[i], b = items[j], kinds = a.kind + "+" + b.kind;
+    if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+    if (/^(box|mark)\\+(box|mark)$/.test(kinds)) continue;   // two shapes: their content is what gets compared
+    if (/mark\\+media|media\\+mark/.test(kinds)) continue;    // an annotation on a picture: FLOATING OVERLAY below
+    const hit = area(meet(a.r, b.r));
+    if (hit < W * H * 0.002 || hit < 0.2 * Math.min(area(a.r), area(b.r))) continue;
+    const key = label(a.el) + " over " + label(b.el);
+    if (!pairs.has(key)) { pairs.add(key); found.push({ code: "OVERLAP", detail: label(a.el) + " and " + label(b.el) + " (" + Math.round(100 * hit / Math.min(area(a.r), area(b.r))) + "%)" }); }
+  }
+  // FLOATING OVERLAY: a hand-placed line, ring or translucent box over a screenshot. It drifts off the pixels it
+  // means to mark; mark the live page instead (capture.cjs --highlight / --strike / --underline) or rebuild the
+  // table in HTML. data-pitch-overlay="ok" keeps one on purpose.
+  const pics = items.filter((x) => x.kind === "media" && x.el.tagName === "IMG");
+  for (const m of items.filter((x) => x.kind === "mark" && !x.el.closest('[data-pitch-overlay="ok"]'))) {
+    const s = getComputedStyle(m.el), w = m.r.right - m.r.left, h = m.r.bottom - m.r.top;
+    const bg = (s.backgroundColor.match(/[\\d.]+/g) || []).map(Number);
+    const hollow = bg.length < 4 ? false : bg[3] < 0.05;
+    const translucent = bg.length === 4 && bg[3] >= 0.05 && bg[3] < 0.6;
+    const strokes = m.el.tagName.toUpperCase() === "SVG" && ![...m.el.querySelectorAll("*")].some((c) => { const f = getComputedStyle(c).fill; return f !== "none" && c.tagName !== "g"; });
+    const thin = Math.min(w, h) <= Math.min(W, H) * 0.025;
+    if (!(thin || hollow || translucent || strokes)) continue;
+    const under = pics.find((p) => area(meet(p.r, m.r)) >= 0.5 * area(m.r));
+    if (under) found.push({ code: "FLOATING OVERLAY", detail: label(m.el) + " drawn over " + label(under.el) });
+  }
+  // A screenshot on screen (for the DEAD BAND check in stills.cjs, which looks at the pixels around it).
+  const shot = pics.some((p) => area(p.r) >= W * H * 0.05);
   const minimal = all.some((el) => el.closest('[data-pitch-minimal="true"]'));
   let share = 0;
   if (union.length) {
@@ -56,5 +116,5 @@ module.exports = `(() => {
     share = Math.max(0, w) * Math.max(0, h) / (W * H);
   }
   if (!minimal && share < 0.18) found.push({ code: "UNDERSIZED HERO", detail: "content covers " + Math.round(share * 100) + "% of the frame (18% or more, or mark it data-pitch-minimal)" });
-  return { minimal, found };
+  return { minimal, shot, found };
 })()`;

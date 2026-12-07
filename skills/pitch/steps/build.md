@@ -48,9 +48,14 @@ These are mechanics only; their look and motion come from the design.
 
 ## Framing marks for the audit
 
-`stills.cjs --audit` measures real boxes. Keep text, badges, stamps, terminals and cards fully inside the frame, text unclipped inside its box, and content spanning at least 18% of the frame. Two opt-outs, only where it is really meant:
+`stills.cjs --audit` measures real boxes. Keep text, badges, stamps, terminals and cards fully inside the frame, text unclipped inside its box, content spanning at least 18% of the frame, foreground things (text, counters, cards, screenshots, persistent top or bottom bars) clear of each other, and the stage inside the template's `#fit` wrapper. Opt-outs, only where it is really meant:
 - `data-pitch-bleed="true"`: decoration that runs off the frame (a tilted wall, a marquee, a glow shape);
-- `data-pitch-minimal="true"`: a deliberately sparse beat (a punchline, an end card).
+- `data-pitch-minimal="true"`: a deliberately sparse beat (a punchline, an end card);
+- `data-pitch-layer="bg"`: a backdrop, watermark, ambient texture or decorative shape that other things sit on;
+- `data-pitch-overlap="ok"`: something meant to sit on top (a cursor, a caption over footage);
+- `data-pitch-overlay="ok"`: a mark drawn over a screenshot on purpose. Prefer marking the live page at capture (`capture.cjs --highlight / --strike / --underline`) or rebuilding a table in HTML: a line placed over a flat PNG drifts off the pixels it means.
+
+The shipped blocks already mark their own layers (motion.js effect layers and cursor, browser.js cursor, wall.js, dither.js, captions.js).
 
 Fix the layout first. Never add these just to quiet a real problem.
 

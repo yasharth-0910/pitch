@@ -35,6 +35,10 @@ python3 $SK/scripts/term.py $WORK/session.json
 
 Run commands in a sandbox copy or a samples folder, never against the user's real data.
 
+**Warm up live endpoints first.** When a shot or recording calls a live LLM, API or model server (and the user has OK'd it), make one throwaway call before recording so cold-start latency, model loading or a first-request spinner doesn't end up on screen. Don't record the warm-up.
+
+**Component shots and marks:** `capture.cjs --selector "<css>" [--pad 24]` (or `"selector"` / `"pad"` per shot) captures exactly that component plus padding, scrolled into view, so cards and headings are never cut in half or stranded in empty page. `--highlight`, `--strike` and `--underline "<css>"` with `--accent #rrggbb` draw the mark on the real page before the capture. Use these instead of lines or boxes placed over a flat screenshot later: the audit flags those as `FLOATING OVERLAY`.
+
 ## No sudo, no real data
 
 Never run `sudo`. Never change the user's real databases, accounts or production state. When a live run would need elevated rights, credentials or hardware you don't have, run the real CLI or app against **sandboxed sample inputs** in `$WORK`, built from the repo's own test fixtures or builders, and label that footage `sample capture`.

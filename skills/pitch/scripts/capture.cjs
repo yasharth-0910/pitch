@@ -1,5 +1,6 @@
 // Screenshots of the user's running app (local dev server or a local HTML file), at 2x.
-// Usage: electron capture.cjs <shots.json> [--allow-remote]
+// Usage: electron capture.cjs <shots.json> [--allow-remote] [--selector CSS [--pad PX]]
+//        [--highlight CSS] [--strike CSS] [--underline CSS] [--accent #hex]
 // shots.json: { "width": 1440, "height": 900, "shots": [
 //   { "url": "http://localhost:3000/", "out": "shots/home.png", "wait": 1500 },
 //   { "url": "http://localhost:3000/", "out": "shots/after-search.png",
@@ -11,6 +12,14 @@
 // Every shot runs in a fresh in-memory browser session: no cookies or localStorage carry over between shots,
 // and nothing is left on disk afterwards (use steps to set up any state a shot needs).
 // "full": true captures the whole scrolled page. Paths are relative to shots.json.
+// Component shots: "selector": "#pricing .card" scrolls that element into view and captures exactly its box plus
+// "pad" px (default 24) on every side, growing the window when it is taller or wider, so a card or heading is never
+// cut in half or left floating in empty page. A selector that matches nothing skips the shot.
+// Marks on the live page, drawn before the capture (instead of lines placed over a flat PNG later):
+// "highlight", "strike", "underline": a selector (or a list of them) for a marker highlight, a strikethrough or an
+// underline in "accent" (default #ff5a1f). A mark that matches nothing skips the shot.
+// The command line flags of the same names apply to every shot that doesn't set its own; repeat a mark flag or use a
+// selector list ("a, b") for several elements.
 // Privacy:
 // - Only localhost and local files. A remote http(s) host is captured only when shots.json lists it in "allow_hosts"
 //   (the user's own staging site) AND the command line has --allow-remote.
@@ -23,6 +32,7 @@ const { app, BrowserWindow, session } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
+const srgbPNG = require("./srgb.cjs");
 
 const spec = path.resolve(process.argv.slice(2).find((a) => a.endsWith(".json")));
 const cfg = JSON.parse(fs.readFileSync(spec, "utf8"));
@@ -31,6 +41,28 @@ const PATTERNS = JSON.parse(fs.readFileSync(path.join(__dirname, "scan.json"), "
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ALLOW_REMOTE = process.argv.includes("--allow-remote");
+// Command line defaults for every shot. A repeated mark flag adds to the list.
+const flag = (name) => process.argv.flatMap((a, i) => (a === name && i + 1 < process.argv.length ? [process.argv[i + 1]] : []));
+const DEFAULTS = Object.fromEntries([["selector", flag("--selector")[0]], ["pad", flag("--pad")[0]], ["accent", flag("--accent")[0]],
+  ...["highlight", "strike", "underline"].map((k) => [k, flag("--" + k)])].filter(([, v]) => v != null && v.length !== 0));
+const list = (v) => (v == null ? [] : [].concat(v).filter(Boolean));
+// Runs in the page: draws the marks on real elements. Returns the selectors that matched nothing.
+const markSource = (marks, accent) => `(() => {
+  const st = document.createElement("style");
+  st.textContent = \`
+    .pitch-mark-highlight { background-color: ${accent}59 !important; box-shadow: 0 0 0 .14em ${accent}59 !important; border-radius: .12em;
+      -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    .pitch-mark-strike { text-decoration: line-through ${accent} .12em !important; }
+    .pitch-mark-underline { text-decoration: underline ${accent} .12em !important; text-underline-offset: .18em !important; }\`;
+  document.head.append(st);
+  const missing = [];
+  for (const [kind, sels] of Object.entries(${JSON.stringify(marks)})) for (const sel of sels) {
+    const els = document.querySelectorAll(sel);
+    if (!els.length) missing.push("--" + kind + " " + sel);
+    els.forEach((el) => el.classList.add("pitch-mark-" + kind));
+  }
+  return missing;
+})()`;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 // Real path of p, or of its nearest existing parent plus the missing rest. A symlink that points nowhere is refused.
@@ -68,6 +100,7 @@ const scanSource = `(() => {
 })()`;
 
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
+app.commandLine.appendSwitch("force-color-profile", "srgb"); // pixels match the page's hex colors, whatever the display's profile
 app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
   let blocked = 0;
@@ -99,13 +132,39 @@ app.whenReady().then(async () => {
       win.destroy();
       continue;
     }
-    if (s.full) {
+    const marks = Object.fromEntries(["highlight", "strike", "underline"].map((k) => [k, list(s[k] ?? DEFAULTS[k])]));
+    if (Object.values(marks).some((m) => m.length)) {
+      const accent = s.accent ?? DEFAULTS.accent ?? "#ff5a1f";
+      if (!/^#[0-9a-f]{6}$/i.test(accent)) { console.log(`skipped ${s.out}: accent must be a #rrggbb color, not ${accent}`); blocked++; win.destroy(); continue; }
+      const missing = await js(markSource(marks, accent));
+      if (missing.length) { console.log(`skipped ${s.out}: nothing matches ${missing.join(", ")}`); blocked++; win.destroy(); continue; }
+    }
+    let clip;
+    const selector = s.selector ?? DEFAULTS.selector;
+    if (selector) {
+      const pad = Math.max(0, Number(s.pad ?? DEFAULTS.pad ?? 24));
+      const box = () => js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
+        const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight }; })()`);
+      let b = await box();
+      if (!b || !b.w || !b.h) { console.log(`skipped ${s.out}: nothing visible matches "${selector}"`); blocked++; win.destroy(); continue; }
+      if (b.w + 2 * pad > b.vw || b.h + 2 * pad > b.vh) { // grow the window so the whole component fits
+        win.setContentSize(Math.min(Math.max(b.vw, Math.ceil(b.w + 2 * pad)), 8000), Math.min(Math.max(b.vh, Math.ceil(b.h + 2 * pad)), 8000));
+        await wait(500);
+        b = await box();
+      }
+      await js(`scrollTo(${b.x - pad}, ${b.y - pad})`);
+      await wait(300);
+      const v = await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom, innerWidth, innerHeight]; })()`);
+      const x = Math.max(0, Math.floor(v[0] - pad)), y = Math.max(0, Math.floor(v[1] - pad));
+      clip = { x, y, width: Math.min(v[4], Math.ceil(v[2] + pad)) - x, height: Math.min(v[5], Math.ceil(v[3] + pad)) - y };
+    }
+    if (s.full && !clip) {
       const h = await js("document.documentElement.scrollHeight");
       win.setContentSize(s.width ?? cfg.width ?? 1440, Math.min(h, 8000));
       await wait(500);
     }
     fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(out, srgbPNG(await (clip ? win.webContents.capturePage(clip) : win.webContents.capturePage())));
     console.log("captured " + path.relative(dir, out));
     win.destroy();
   }

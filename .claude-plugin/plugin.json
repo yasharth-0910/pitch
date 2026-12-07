@@ -6,5 +6,6 @@
   "license": "MIT",
   "homepage": "https://pitch.yasharth.xyz",
   "repository": "https://github.com/yasharth-0910/pitch",
-  "keywords": ["video", "demo", "launch", "youtube", "shorts", "skill"]
+  "keywords": ["video", "demo", "launch", "youtube", "shorts", "skill"],
+  "icon": "./.claude-plugin/icon.png"
 }

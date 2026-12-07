@@ -10,7 +10,13 @@
 //   LOW CONTRAST (washed out: darkest and brightest 0.5% of pixels are too close. Thin bright text on dark passes),
 //   EDGE CLIPPED (text, badge, card or window running off the frame; data-pitch-bleed="true" marks intended bleed),
 //   TEXT OVERFLOW (text cut off inside an overflow hidden/clip/scroll/auto box),
-//   UNDERSIZED HERO (content spans under 18% of the frame; data-pitch-minimal="true" for a sparse punchline).
+//   UNDERSIZED HERO (content spans under 18% of the frame; data-pitch-minimal="true" for a sparse punchline),
+//   OVERLAP (two foreground things covering each other, such as a counter over a card or a bottom bar over the UI;
+//     data-pitch-overlap="ok" for things meant to sit on top, data-pitch-layer="bg" for backdrops and decoration),
+//   FLOATING OVERLAY (a hand-placed line, ring or translucent box over a screenshot: mark the live page with
+//     capture.cjs --highlight/--strike/--underline instead, or data-pitch-overlay="ok"),
+//   DEAD BAND (a screenshot frame with one flat, empty band over 45% of the frame on a side; data-pitch-minimal="true"),
+//   NOT FITTED (the stage is laid out at full size, not scaled into the window: the page lost the template's #fit).
 // Advisory (exit 0, fix or explain): NEAR EMPTY, SAME LAYOUT (as the scene before), PURPLE GLOW (the default AI SaaS
 // look), SAME PACING (every scene gap within 0.15 s). --json prints only the report as one JSON line.
 require("./help.cjs")(__filename);
@@ -21,6 +27,8 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const FONTCHECK = require("./fontcheck.cjs");
 const DOMCHECK = require("./domcheck.cjs");
+const FITCHECK = require("./fitcheck.cjs");
+const srgbPNG = require("./srgb.cjs");
 
 const [target, outDir, ...times] = process.argv.slice(2).filter((a) => !a.startsWith("--") && !a.endsWith(".cjs") && a !== ".");
 times.sort((x, y) => x - y); // seek forward only, like the render, whatever order the times were given in
@@ -30,6 +38,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const auditing = process.argv.includes("--audit"), asJson = process.argv.includes("--json");
 const log = asJson ? () => {} : console.log;
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
+app.commandLine.appendSwitch("force-color-profile", "srgb"); // pixels match the page's hex colors, whatever the display's profile
 app.on("window-all-closed", () => {});
 // A square, shrunk copy of a still, from ffmpeg (no image libraries needed).
 const raw = (f, size, fmt) => execFileSync("ffmpeg", ["-loglevel", "error", "-i", f, "-vf", `scale=${size}:${size}:flags=area`, "-f", "rawvideo", "-pix_fmt", fmt, "-"], { maxBuffer: 1 << 22 });
@@ -48,6 +57,17 @@ function analyze(f) { // brightness per cell of a 32x32 picture, violet cells, e
   const fine = raw(f, 480, "gray");
   const contrast = Math.max(spread(Y, 0.01), spread(fine, 0.005));
   return { Y, n, violet, contrast, sparse: Math.max(contrast, spread(fine, 0.001)), edges: edges / (32 * 31 * 2 * 255) };
+}
+// The widest flat band (one color, nothing on it) running in from any side, as a share of the frame, on the 32x32
+// brightness grid. A row or column counts as flat when its cells differ by under 4 of 255.
+function deadBand(Y) {
+  const flat = (cells) => Math.max(...cells) - Math.min(...cells) < 4;
+  const row = (y) => Y.slice(y * 32, y * 32 + 32), col = (x) => Array.from({ length: 32 }, (_, y) => Y[y * 32 + x]);
+  const run = (get, order) => { let k = 0; for (const i of order) { if (!flat(get(i))) break; k++; } return k / 32; };
+  const fwd = [...Array(32).keys()], back = [...fwd].reverse();
+  const sides = { top: run(row, fwd), bottom: run(row, back), left: run(col, fwd), right: run(col, back) };
+  const [side, share] = Object.entries(sides).sort((a, b) => b[1] - a[1])[0];
+  return { side, share };
 }
 function audit(shots, zero) {
   const frames = [], lines = [];
@@ -69,6 +89,10 @@ function audit(shots, zero) {
     if (edges < 0.004 && contrast < 0.25 && !dom.minimal) add(frame, "NEAR EMPTY", false);
     if (violet / n > 0.35) add(frame, "PURPLE GLOW", false);
     if (prev && Y.reduce((s, v, k) => s + Math.abs(v - prev[k]), 0) / (n * 255) < 0.035) add(frame, "SAME LAYOUT as the scene before", false);
+    if (dom.shot && !dom.minimal) {
+      const band = deadBand(Y);
+      if (band.share > 0.45) add(frame, "DEAD BAND", true, `${Math.round(band.share * 100)}% of the frame is empty on the ${band.side} of the screenshot: crop the shot to the component (capture.cjs --selector) and size it to the frame`);
+    }
     for (const d of dom.found) add(frame, d.code, true, d.detail);
     prev = Y;
     row(path.basename(file), frame, `contrast ${contrast.toFixed(2)}, edges ${edges.toFixed(3)}`);
@@ -101,9 +125,13 @@ app.whenReady().then(async () => {
     await js(`window.__seek(${Number(t)})`);
     await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"); // let a busy page finish painting this frame
     await fontcheck();
-    if (auditing) dom.set(t, await js(DOMCHECK));
+    if (auditing) {
+      const d = await js(DOMCHECK), fit = await js(FITCHECK);
+      if (fit) d.found.push({ code: "NOT FITTED", detail: fit });
+      dom.set(t, d);
+    }
     const f = path.join(outDir, `s-${t}.png`);
-    fs.writeFileSync(f, (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(f, srgbPNG(await win.webContents.capturePage()));
     return f;
   };
   const files = [];

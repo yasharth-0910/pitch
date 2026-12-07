@@ -58,9 +58,11 @@ If the current folder is not a project (no git root, no manifest or source files
 python3 $SK/scripts/setup.py
 python3 $SK/scripts/voice.py --probe
 python3 $SK/scripts/setup.py --work-dir .
+python3 $SK/scripts/gate.py --snapshot-repo . --out $WORK/repo-baseline.json
 ```
 
 - Checks ffmpeg, Node 20+, Python 3.10+, the render runtime and the voice options, and makes `$WORK`.
+- The snapshot records tracked files the user had already modified, so the gate at delivery fails only on what this run changed.
 - Say nothing about it unless the user has to act: the runtime is missing, or they want a voice and none is ready (`steps/plan.md`). Otherwise it all goes into the one plan card.
 - If the runtime is missing, ask, then run `setup.py --install`: the bundled headless browser, Electron + GSAP, about 100 MB, installed into the shared cache (`<cache>/pitch/runtime-<hash>`, or `$PITCH_RUNTIME_DIR`), never into the project or its `node_modules`. An old `$SK/runtime/` is still found. `setup.py --clean` removes stale `runtime-*` folders; `--clean-work` clears scratch folders.
 

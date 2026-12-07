@@ -16,6 +16,8 @@
     "category": "Productivity",
     "capabilities": ["Read", "Write", "Execute"],
     "websiteURL": "https://pitch.yasharth.xyz",
+    "logo": "./assets/logo.png",
+    "composerIcon": "./assets/logo.png",
     "defaultPrompt": ["Make a demo video of this project.", "Make a YouTube Short about what I built.", "Make a teaser video for my README."]
   }
 }

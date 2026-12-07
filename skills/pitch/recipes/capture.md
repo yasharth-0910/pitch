@@ -20,6 +20,9 @@
    - Fill anything about people with demo data.
 3. **Write `$WORK/shots.json`** for each flow (entry, key action, result): `url`, `steps` (JS run in the page: set values, click, dispatch events), `wait`, `out`.
    - Capture at 1440x900; at 430x932 too if the mobile layout is worth showing in a `short`.
+   - For one card, table or heading, add `"selector": "<css>"` (and `"pad"`, default 24) to capture just that component, scrolled into view; full-page shots with the card in a corner leave a dead band the audit flags.
+   - To point at something, mark the live page: `"highlight"`, `"strike"` or `"underline"` with a selector, plus `"accent": "#rrggbb"` from the design. The flags of the same names set them for every shot.
+   - If the page calls a live LLM or API, make one throwaway request first so cold-start latency isn't recorded.
 4. **Capture:** `$E $SK/scripts/capture.cjs $WORK/shots.json`. Each shot gets a fresh, in-memory browser session (no carried-over storage). Raise `"wait"` for pages that fade content in. Use `"read"` to save values shown on the page to `captures.json`, so any fact on screen can be checked.
    - A skipped shot names a pattern (key, token, email, phone). Switch to demo data. Use `"allow"` only after the user confirms the value is fake.
    - Pages that aren't local are refused unless the user adds their own staging host to `"allow_hosts"` and `--allow-remote` is passed on the command line.

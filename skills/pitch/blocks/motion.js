@@ -15,12 +15,23 @@
   const ticks = [];
   const $$ = (sel) => (typeof sel === "string" ? [...document.querySelectorAll(sel)] : [].concat(sel));
   const stage = () => document.getElementById("stage");
+  const rgb = (s) => (s.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+  const luma = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  // The first painted background behind the stage (the stage itself, then its parents).
+  const backdrop = () => {
+    for (let e = stage() || document.body; e; e = e.parentElement) {
+      const c = getComputedStyle(e).backgroundColor;
+      if (!/^(transparent|rgba\(.*, 0\))$/.test(c)) return rgb(c);
+    }
+    return [255, 255, 255];
+  };
 
   function layer(id, z = 50) {
     let el = document.getElementById(id);
     if (!el) {
       el = document.createElement("div");
       el.id = id;
+      el.dataset.pitchLayer = "bg"; // full-frame effect layer, not content (stills.cjs --audit)
       Object.assign(el.style, { position: "absolute", inset: "0", pointerEvents: "none", opacity: "0", zIndex: String(z) });
       stage().append(el);
     }
@@ -31,6 +42,7 @@
     if (!c) {
       c = document.createElement("canvas");
       c.id = id;
+      c.dataset.pitchLayer = "bg";
       const s = stage();
       c.width = s.offsetWidth; c.height = s.offsetHeight;
       Object.assign(c.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none", zIndex: String(z) });
@@ -67,6 +79,15 @@
     return out;
   }
 
+  // Corners in order: top left, top right, bottom right, bottom left. Each start is the edge the wipe begins at.
+  const MASK_FULL = "polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%)";
+  const MASKS = {
+    left: "polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)",
+    right: "polygon(100% 0%, 100% 0%, 100% 100%, 100% 100%)",
+    up: "polygon(0% 100%, 100% 100%, 100% 100%, 0% 100%)",
+    down: "polygon(0% 0%, 100% 0%, 100% 0%, 0% 0%)",
+  };
+
   window.Motion = {
     seed(n) { rand = mulberry(n); },
     chars,
@@ -91,11 +112,22 @@
       t.to(sel, { x: 0, y: 0, rotation: 0, duration: dur / steps, ease: "none" });
       tl.add(t, at);
     },
-    flash(tl, at, { color = "#fff", dur = 0.14, peak = 0.85 } = {}) {
+    // A saturated color fading out over a dark surface passes through muddy browns and olives, so on dark surfaces
+    // (detected from the stage background, or surface: "dark" | "light") a colored flash is screened on, held for
+    // `dur` and cut. White, grey and black flashes, and any flash on a light surface, fade as before.
+    flash(tl, at, { color = "#fff", dur = 0.14, peak = 0.85, surface } = {}) {
       if (flashes.filter((f) => Math.abs(f - at) < 1).length >= 3) { console.warn(`Motion.flash at ${at}s skipped: max 3 per second`); return; }
       flashes.push(at);
       const el = layer("motion-flash");
       el.style.background = color;
+      const [r, g, b] = rgb(getComputedStyle(el).backgroundColor);
+      const dark = surface ? surface === "dark" : luma(backdrop()) < 0.35;
+      if (dark && Math.max(r, g, b) - Math.min(r, g, b) > 40) {
+        el.style.mixBlendMode = "screen";
+        tl.set(el, { opacity: peak }, at).set(el, { opacity: 0 }, at + dur);
+        return;
+      }
+      el.style.mixBlendMode = "normal";
       tl.fromTo(el, { opacity: peak }, { opacity: 0, duration: dur, ease: "power2.out", immediateRender: false }, at);
     },
     glitch(tl, sel, at, { dur = 0.3, amp = 10, steps = 6, a = "rgba(255,0,80,.85)", b = "rgba(0,220,255,.85)" } = {}) {
@@ -173,11 +205,14 @@
       const el = $$(sel)[0], o = { n: from };
       tl.fromTo(o, { n: from }, { n: to, duration: dur, ease, immediateRender: false, onUpdate: () => { el.textContent = fmt(o.n); } }, at);
     },
-    // Wipe an element in with a moving mask edge: dir "left" | "right" | "up" | "down".
+    // Wipe an element in with a moving mask edge: dir "left" | "right" | "up" | "down" (the way the edge travels).
+    // Four-corner polygons on both ends: Chromium shortens inset() values to fewer numbers than were written, so a
+    // tween between two inset()s had nothing to match and showed nothing until the end.
     maskIn(tl, sel, at, { dir = "left", dur = 0.6, ease = "expo.inOut" } = {}) {
-      const from = { left: "inset(0 100% 0 0)", right: "inset(0 0 0 100%)", up: "inset(100% 0 0 0)", down: "inset(0 0 100% 0)" }[dir];
+      const from = MASKS[dir];
+      if (!from) throw new Error(`Motion.maskIn: dir must be left, right, up or down, not ${dir}`);
       gsap.set(sel, { clipPath: from }); // hidden before its start
-      tl.fromTo(sel, { clipPath: from, opacity: 1 }, { clipPath: "inset(0 0% 0 0%)", duration: dur, ease, immediateRender: false }, at);
+      tl.fromTo(sel, { clipPath: from, opacity: 1 }, { clipPath: MASK_FULL, duration: dur, ease, immediateRender: false }, at);
     },
     marquee(tl, sel, from, to, { speed = 500, dir = -1 } = {}) {
       gsap.utils.toArray(sel).forEach((el) => (el.dataset.pitchBleed = "true")); // runs off the frame on purpose
@@ -325,6 +360,7 @@
         Object.assign(el.style, { width: "auto", height: "auto", background: "none", borderRadius: "0", border: "none" });
       }
       Object.assign(el.style, { pointerEvents: "none", zIndex: el.style.zIndex || "90" });
+      Object.assign(el.dataset, { pitchOverlap: "ok", pitchOverlay: "ok" }); // meant to sit on top of the UI (stills.cjs --audit)
       gsap.set(el, { opacity: 0 });
       tl.set(el, { x: points[0][0], y: points[0][1], opacity: 1 }, points[0][2]);
       for (let i = 1; i < points.length; i++) {
@@ -336,6 +372,7 @@
           const rp = document.createElement("div");  // two-tone ring: visible on light and dark screens
           Object.assign(rp.style, { position: "absolute", left: `${x - 34}px`, top: `${y - 34}px`, width: "68px", height: "68px", borderRadius: "50%",
             border: `4px solid ${ripple}`, boxShadow: `0 0 0 3px ${ring}, inset 0 0 0 3px ${ring}`, opacity: 0, pointerEvents: "none", zIndex: 89 });
+          Object.assign(rp.dataset, { pitchOverlap: "ok", pitchOverlay: "ok" });
           stage().append(rp);
           tl.fromTo(rp, { opacity: 1, scale: 0.2 }, { opacity: 0, scale: 1.5, duration: dur, ease: "power2.out", immediateRender: false }, t);
         }

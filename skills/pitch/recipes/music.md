@@ -33,6 +33,9 @@ uv run --no-project --with numpy python $SK/scripts/compose.py --genre house --s
 | `phonk` | 140 | cowbell melody, distorted 808s, dark drive: gaming, edgy hype edits |
 | `ambient-pulse` | 96 | soft pulsing pads, a gentle kick, airy: AI and research tools, calm teasers |
 | `breakbeat` | 130 | broken beats, punchy snares, an acid bass: bold teasers, hacker tools |
+| `editorial` | 92 | restrained and modern: a warm low-mid pulse, soft attacks, a quiet rim-and-shaker groove, no plucks or chip leads: paper and ink looks, serious engineering products |
+
+**`editorial` vs `breakbeat` vs `ambient-pulse`:** pick `editorial` when the look is paper, ink, grids and real data (`swiss-editorial`, research, infra, compilers, anything that should feel considered rather than hyped), and under a calm voice-over that still needs a pulse. It has no riser, no drop hit and almost nothing above 3 kHz, so it never sounds bouncy. Pick `breakbeat` when the edit is `bold` or louder and the cuts hit hard. Pick `ambient-pulse` when the mood is airy and floating (bells, wide pads) rather than grounded.
 
 How it's built:
 - **Arrangement:** an intro, a build with a riser and a snare roll, the drop on the first bar line at or after `--drop-at`, the main section with a melody that varies every other bar, and an ending that resolves on the last bar.

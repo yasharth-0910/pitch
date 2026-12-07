@@ -24,12 +24,14 @@
 
   window.Captions = {
     mount(el, data, { style = "karaoke", chunk = 3, lead = 0.15, hold = 0.35, pop = 0.22 } = {}) {
+      el.dataset.pitchOverlap = "ok"; // captions sit over the picture on purpose (stills.cjs --audit)
       const lines = data.lines.map((ln) => ({ ...ln, groups: phrases(ln, style === "one" ? 1 : chunk) }));
       let box = null;
       if (style === "highlight") {
         box = document.createElement("span");
         box.className = "cap-box";
         Object.assign(box.style, { position: "absolute", zIndex: "-1", left: 0, top: 0, width: 0, height: 0 });
+        box.dataset.pitchLayer = "bg"; // sits behind the spoken word on purpose
         el.style.position = el.style.position || "relative";
       }
       const render = (t) => {

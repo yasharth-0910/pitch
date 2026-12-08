@@ -6,23 +6,30 @@ Pitch is an agent skill that turns the project in your current folder into launc
 
 https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
-> **v0.3.2, one-shot reliability.** Fixes from real runs: voiced videos are built audio-first with a sync check, the stills audit now catches clipped and tiny layouts, terminal recordings are redacted, scratch files stay out of your repo, and a final gate runs before anything is reported done. The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich). The v0.3 additions (`--ref`, archetypes, the new blocks, 16 music genres, Gemini 3.8 voices) are covered by the offline tests, not yet by a full end-to-end run. Codex and other agents read the same files but are untested.
+> **v0.3.3.** Cleaner voice takes: the pause splitter checks every cut against the script, retries when a phrase drifts into the next clip and flags what it can't fix. Spoken phonetic overrides for names the voice gets wrong, a new kinetic genre for hype reels, and icons in exact sRGB. Pitch's own launch video on [pitch.yasharth.xyz](https://pitch.yasharth.xyz) was made with this release. The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich); the v0.3 additions are covered by the offline tests. Codex and other agents read the same files but are untested.
 
 ## Install
 
 Needs **ffmpeg**, **Node.js 20+** and **Python 3.10+**. [uv](https://docs.astral.sh/uv/) is recommended (the composer and beat detection fetch numpy through it without touching your project).
 
-```bash
-npx skills add yasharth-0910/pitch          # Cursor, Gemini CLI, opencode, Copilot, any Agent Skills reader
-```
+**Claude Code**
 
 ```
-/plugin marketplace add yasharth-0910/pitch  # Claude Code
+/plugin marketplace add yasharth-0910/pitch
 /plugin install pitch@pitch
 ```
 
+**Codex**
+
 ```bash
-codex plugin marketplace add yasharth-0910/pitch && codex plugin add pitch@pitch   # Codex
+codex plugin marketplace add yasharth-0910/pitch
+codex plugin add pitch@pitch
+```
+
+**Other agents** (Cursor, Gemini CLI, opencode, Copilot, any Agent Skills reader)
+
+```bash
+npx skills add yasharth-0910/pitch
 ```
 
 Works live on web apps, static sites, CLIs and TUIs, libraries, local APIs and page-driven web games; for desktop, mobile, engines and hardware it uses your own recordings or screenshots.
@@ -34,9 +41,11 @@ The first time you ask for a video, your agent runs `setup.py` and offers to ins
 | Command | Makes |
 |---|---|
 | `/pitch` | whatever you describe (default: a Short and a demo) |
-| `/reel-short` | a 20 s vertical Short |
-| `/reel-hype` | a Short and a teaser with wild motion |
-| `/reel-demo` | a calm, voiced walkthrough with chapters |
+| `/pitch:reel-hype` | a fast teaser and Short, type on the beat |
+| `/pitch:reel-short` | a 20 s vertical Short |
+| `/pitch:reel-demo` | a calm, voiced walkthrough with chapters |
+
+Installed with `npx skills`, the shortcuts are `/reel-hype`, `/reel-short` and `/reel-demo`.
 
 Plain English works, no flags needed. Pitch maps the vibe to a look, music, voice and pacing, then shows one short plan card before it builds:
 

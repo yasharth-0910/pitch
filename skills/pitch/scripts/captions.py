@@ -94,7 +94,7 @@ def build(script: Path, mode: str = "auto", bpm: float | None = None, per: str =
     sc = json.loads(script.read_text())
     vo = script.with_name(script.stem + "-vo")
     meta = json.loads((vo / "meta.json").read_text()) if (vo / "meta.json").exists() else {}
-    timed = meta.get("words", {}) if meta.get("lines") == [ln["text"] for ln in sc["lines"]] else {}
+    timed = meta.get("words", {}) if meta.get("lines") == [ln.get("spoken") or ln["text"] for ln in sc["lines"]] else {}
     lines, out = sc["lines"], []
     for i, ln in enumerate(lines):
         words = ln["text"].split()
@@ -103,9 +103,9 @@ def build(script: Path, mode: str = "auto", bpm: float | None = None, per: str =
         clip = vo / f"{i:02d}.wav"
         how = mode
         if mode == "auto":
-            how = "voice" if str(i) in timed else "estimated" if clip.exists() else ("beat" if bpm else "even")
-        if how == "voice" and str(i) in timed:
-            ws = [[w, round(t0 + a, 3), round(t0 + b, 3)] for w, a, b in timed[str(i)]]
+            how = "voice" if len(timed.get(str(i), [])) == len(words) else "estimated" if clip.exists() else ("beat" if bpm else "even")
+        if how == "voice" and len(timed.get(str(i), [])) == len(words):  # voice times, shown as the exact "text" words
+            ws = [[w, round(t0 + a, 3), round(t0 + b, 3)] for w, (_, a, b) in zip(words, timed[str(i)])]
         elif how in ("voice", "estimated") and clip.exists():
             how = "estimated"
             ws = [[w, round(t0 + a, 3), round(t0 + b, 3)] for w, a, b in estimate(words, clip)]

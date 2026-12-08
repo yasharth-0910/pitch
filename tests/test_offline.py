@@ -1890,7 +1890,7 @@ class V032ManifestTests(unittest.TestCase):
         entry = market["plugins"][0]
         self.assertEqual(market["owner"]["name"], "Yasharth Singh")
         for m in (load("plugin.json"), load(".claude-plugin/plugin.json"), load(".codex-plugin/plugin.json"), entry):
-            self.assertEqual(m["version"], "0.3.2")
+            self.assertEqual(m["version"], "0.3.3")
             self.assertEqual(m["author"], {"name": "Yasharth Singh", "url": "https://github.com/yasharth-0910"})
             self.assertEqual(m["homepage"], "https://pitch.yasharth.xyz")
             self.assertEqual(m["repository"], "https://github.com/yasharth-0910/pitch")
@@ -2149,6 +2149,95 @@ print("ok")
         p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", probe], capture_output=True, text=True, timeout=600)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("`editorial`", (SK / "recipes" / "music.md").read_text())
+
+
+class V033AudioTests(Base):
+    """v0.3.3: splitter drift check, "spoken" vs "text", sRGB icons."""
+
+    def bleed_take(self, ab_gap: float):
+        """Line 0 ends in a comma clause; the voice pauses longer at the comma than between lines 0 and 1 (ab_gap),
+        so a cut at the comma would move "then reranked." to the start of line 1's clip."""
+        sys.path.insert(0, str(SCRIPTS))
+        from captions import syllables
+        texts = ["Pragya embeds every chunk in the index, then reranked.", "Answers come back fast.", "Free and open source."]
+        per, syl = 0.19, lambda t: sum(syllables(w) for w in t.split())
+        head, clause = texts[0].split(", ")
+        pcm = silence(0.3) + tone(per * syl(head)) + silence(0.55) + tone(per * syl(clause)) + silence(ab_gap)
+        pcm += tone(per * syl(texts[1])) + silence(0.3) + tone(per * syl(texts[2])) + silence(0.3)
+        want = [per * syl(head) + 0.55 + per * syl(clause), per * syl(texts[1]), per * syl(texts[2])]
+        take = self.tmp / "take.wav"
+        take.write_bytes(to_wav(pcm.tobytes()))
+        s = self.script()
+        s.write_text(json.dumps({"voice": "", "end": 20, "lines": [{"t": 5 * i, "text": t} for i, t in enumerate(texts)]}))
+        return s, take, want
+
+    def test_split_drift_recovered_with_finer_pauses(self):
+        s, take, want = self.bleed_take(0.06)  # too short for the default pause detection, found by a finer try
+        r = self.run_voice("split", str(s), str(take))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("SPLIT DRIFT", r.stdout)
+        for i, w in enumerate(want):
+            self.assertAlmostEqual(wav_len(s.with_name("short-vo") / f"{i:02d}.wav"), w, delta=0.12, msg=f"line {i}")
+
+    def test_split_drift_never_passes_silently(self):
+        s, take, _ = self.bleed_take(0.0)  # no gap at all between lines 0 and 1: no split can be right
+        r = self.run_voice("split", str(s), str(take))
+        self.assertIn("01: SPLIT DRIFT", r.stdout)  # the clip that got "then reranked." is named, with the fix
+        self.assertIn("`redo <script> 1`", r.stdout)
+
+    def test_drift_math(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import voice
+        self.assertEqual([round(x, 6) for x in voice.drift([0, 2, 2.5, 4.5], [10, 10])], [0, 0])
+        bled = voice.drift([0, 1.2, 1.5, 4.3], [10, 10])  # 4 of line 0's 10 syllables went to line 1
+        self.assertLess(bled[0], -voice.DRIFT)
+        self.assertGreater(bled[1], voice.DRIFT)
+
+    def spoken_script(self) -> Path:
+        s = self.script()
+        lines = [{"t": 0.3, "text": "Pragya keeps it local.", "spoken": "Prag-ya keeps it local."},
+                 {"t": 5.3, "text": "Then kubectl apply", "spoken": "Then cube control apply"},
+                 {"t": 10.3, "text": "Free and open source."}]
+        s.write_text(json.dumps({"voice": "", "end": 20, "lines": lines}))
+        return s
+
+    def test_spoken_goes_to_tts_text_to_subtitles_and_captions(self):
+        s = self.spoken_script()
+        r = self.run_voice("speak", str(s), "--provider", "voicestudio")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sent = Fake.bodies[-1]["text"]
+        self.assertIn("Prag-ya", sent)
+        self.assertIn("cube control", sent)
+        self.assertNotIn("Pragya", sent)
+        self.assertNotIn("kubectl", sent)
+        self.assertIn("nothing sent", self.run_voice("speak", str(s), "--provider", "voicestudio").stdout)  # cached
+        sys.path.insert(0, str(SCRIPTS))
+        import subtitles
+        cues = " ".join(text for _, _, text in subtitles.cues(s))
+        self.assertIn("Pragya", cues)
+        self.assertIn("kubectl", cues)
+        self.assertNotIn("Prag-ya", cues)
+        r = subprocess.run([sys.executable, str(SCRIPTS / "captions.py"), str(s)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(s.with_name("short-words.json").read_text())
+        self.assertEqual(d["lines"][0]["mode"], "voice")  # same word count: the voice's own times, exact words
+        self.assertEqual([w["w"] for w in d["lines"][0]["words"]], "Pragya keeps it local.".split())
+        self.assertEqual(d["lines"][1]["mode"], "estimated")  # 3 spoken words for 2 shown: no voice times
+        self.assertEqual([w["w"] for w in d["lines"][1]["words"]], ["Then", "kubectl", "apply"])
+
+    def test_gemini_gets_spoken_with_a_stop_on_every_line(self):
+        s = self.spoken_script()
+        r = self.run_voice("speak", str(s), "--provider", "gemini")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sent = Fake.bodies[-1]["contents"][0]["parts"][0]["text"]
+        self.assertEqual(sent.split("\n\n"), ["Prag-ya keeps it local.", "Then cube control apply.", "Free and open source."])
+
+    def test_icons_are_untagged_srgb_with_the_exact_accent(self):
+        for icon in (ROOT / "assets" / "logo.png", ROOT / ".claude-plugin" / "icon.png"):
+            self.assertNotIn(b"iCCP", icon.read_bytes())  # untagged: every reader treats it as sRGB
+            px = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(icon), "-vf", "crop=1:1:355:276", "-f", "rawvideo",
+                                 "-pix_fmt", "rgba", "-"], capture_output=True, check=True).stdout
+            self.assertEqual("#%02x%02x%02x" % tuple(px[:3]), "#ec6636", icon)  # the orange dot
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ Usage: python3 subtitles.py <work/type.json> [out.srt] [--video final.mp4 | --du
 Cue times: each line's start "t", ending when its voice clip ends (<script stem>-vo/NN.wav) or, with
 no clip, after len(words) / 2.5 seconds, never past the next line. Long lines are split into cues of at
 most 2 rows of 42 characters, with the time shared by length. Default output: <type>.srt next to the
-work/ folder.
+work/ folder. Cues always show a line's exact "text", never its "spoken" respelling.
 Checked before writing (exit 1 on failure): every cue ends after it starts, cues are in order without overlapping,
 and none runs past the video (--video or --duration, else the script's "end").
 """

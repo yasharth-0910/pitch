@@ -31,6 +31,17 @@ Keys live in the user-global file `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitc
 
 **To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `$WORK/voice-tries/` and prints the path. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
 
+## Pronunciation check
+
+Before voicing, read the script for words a voice may get wrong: non-English product names, brand names and acronyms (`Pragya`, `Qdrant`, `kubectl`, `SQLite`, `OAuth`). For each one, give that line a `"spoken"` field: the same line with the word respelled the way it should sound. The voice reads `"spoken"`; `"text"` stays exact for subtitles, captions and `teaser.txt`.
+
+```json
+{"t": 0.3, "text": "Pragya stores vectors in Qdrant.", "spoken": "Prag-ya stores vectors in Quadrant."}
+{"t": 4.1, "text": "Then kubectl apply.", "spoken": "Then cube control apply."}
+```
+
+Keep the same words in the same order where you can (respell, don't rephrase), so the voice's word times still line up with the captions. Not sure how a name is said? Check the project's README or ask the user once. A cheap check: `voice.py try "<spoken line>"` with a local voice, or a Gemini try if the budget allows.
+
 ## Voicing
 
 ```bash
@@ -40,7 +51,7 @@ python3 $SK/scripts/voice.py speak $WORK/<type>.json [--provider P] [--voice V] 
 The script's `"voice"`, `"style"` and `"model"` are the defaults; flags override them. Changing any of them re-voices the lines (unchanged lines with the same voice, style and model stay cached).
 
 - **Requests:** it prints the count before sending, and unchanged lines cost nothing.
-- **VoiceStudio and Gemini** voice the whole script in as few requests as their limits allow, then cut it into lines. VoiceStudio and ElevenLabs also save each word's time for captions.
+- **VoiceStudio and Gemini** voice the whole script in as few requests as their limits allow, then cut it into lines. Each cut is checked against the line's share of the words. A `SPLIT DRIFT` warning means a phrase likely landed in the wrong clip (say "then reranked." at the start of the next line): listen to the two clips it names and `redo` the one that's off before mixing. VoiceStudio and ElevenLabs also save each word's time for captions.
 - **The system voice** goes line by line; its first line can take minutes while the OS loads a voice.
 - **Gemini's free tier** allows 3 requests a minute and 10 a day per model, reset at midnight Pacific. Plan at most 1 request per video (or per chapter), and ask before any redo. If the budget is gone, deliver without a voice and say when it resets.
 - **VoiceStudio:** remind the user its default model is non-commercial.

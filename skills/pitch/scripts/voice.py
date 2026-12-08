@@ -41,6 +41,8 @@ Options for speak/redo/try: --voice V, --style "<delivery direction>", --model M
            or eleven_v4 (expressive launch cuts), or any model id the account has.
 
 script.json: {"voice": "Kore", "style": "calm, warm, unhurried", "end": 21.96, "lines": [{"t": 0.3, "text": "..."}, ...]}
+  A line may also carry "spoken": what the voice reads instead of "text" (a respelling like "Prag-ya" or
+  "cube control"); "text" stays exact for subtitles, captions and teaser.txt.
   "voice" is a voice name for the chosen provider (empty = the provider's default). ElevenLabs takes an archetype
   name from --list-voices or any raw voice id.
 Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json. When the provider returns timing
@@ -394,10 +396,10 @@ def trim_edges(src: Path, dst: Path) -> None:
     cut(src, a, b, dst)
 
 
-def pauses(path: Path) -> list[tuple[float, float]]:
+def pauses(path: Path, noise: str = "-32dB", dur: float = 0.07) -> list[tuple[float, float]]:
     """Short pauses too (a fast voice like Gemini barely stops between lines), with fragments under 0.1 s apart merged."""
     out: list[tuple[float, float]] = []
-    for a, b in silences(path, "-32dB", 0.07):
+    for a, b in silences(path, noise, dur):
         if out and a - out[-1][1] < 0.1:
             out[-1] = (out[-1][0], b)
         else:
@@ -434,19 +436,45 @@ def pick_cuts(gaps: list[tuple[float, float]], lead: float, tail: float, syl: li
     return picks[::-1]
 
 
+DRIFT = 0.3  # |log(clip's share of the take / line's share of the syllables)|: past 0.74x or 1.35x a phrase crossed a cut
+SPLIT_TRIES = [("-32dB", 0.07, 0.2), ("-32dB", 0.07, 0.0), ("-28dB", 0.05, 0.0), ("-24dB", 0.04, 0.0)]  # finer pauses next
+
+
+def drift(bounds: list[float], syl: list[int]) -> list[float]:
+    """Per line, log of (its clip's share of the spoken time) / (its share of the syllables). 0 is a perfect fit."""
+    d = [max(bounds[2 * i + 1] - bounds[2 * i], 0.01) for i in range(len(syl))]
+    return [math.log(x / sum(d) / (s / sum(syl))) for x, s in zip(d, syl)]
+
+
 def split_by_pauses(take: Path, texts: list[str], out: Path, first: int = 0) -> list[str]:
-    """Cut a take of len(texts) lines at the pauses that fit the script into out/NN.wav (NN from `first`)."""
+    """Cut a take of len(texts) lines at the pauses that fit the script into out/NN.wav (NN from `first`).
+    Each cut is checked against the script: a clip much longer or shorter than its share of the syllables means a phrase
+    went to the wrong line ("then reranked." opening the next clip). Then finer pause detection is tried, the best fit
+    is kept, and any line still off is named with the redo command."""
     total, n = wav_len(take), len(texts)
-    sil = pauses(take)
-    lead = sil[0][1] if sil and sil[0][0] < 0.05 else 0.0
-    tail = sil[-1][0] if sil and sil[-1][1] > total - 0.05 else total
-    inner = [g for g in sil if g[0] > lead + 0.05 and g[1] < tail - 0.05]
-    if len(inner) < n - 1:
-        return [f"found {len(inner)} pauses, need {n - 1}: voice these lines one by one (redo)"]
     syl = [max(1, sum(syllables(w) for w in t.split())) for t in texts]
-    gaps = pick_cuts(inner, lead, tail, syl) if n > 1 else []
-    bounds = [lead] + [x for g in gaps for x in g] + [tail]
-    return [w for i, t in enumerate(texts) if (w := _cut_check(take, bounds[2 * i], bounds[2 * i + 1], t, out / f"{first + i:02d}.wav"))]
+    best, found = None, None
+    for noise, dur, bonus in SPLIT_TRIES if n > 1 else SPLIT_TRIES[:1]:
+        sil = pauses(take, noise, dur)
+        lead = sil[0][1] if sil and sil[0][0] < 0.05 else 0.0
+        tail = sil[-1][0] if sil and sil[-1][1] > total - 0.05 else total
+        inner = [g for g in sil if g[0] > lead + 0.05 and g[1] < tail - 0.05]
+        found = len(inner) if found is None else found
+        if len(inner) < n - 1:
+            continue
+        gaps = pick_cuts(inner, lead, tail, syl, bonus) if n > 1 else []
+        bounds = [lead] + [x for g in gaps for x in g] + [tail]
+        dr = drift(bounds, syl)
+        if best is None or max(map(abs, dr)) < max(map(abs, best[1])):
+            best = (bounds, dr)
+        if max(map(abs, dr)) <= DRIFT:
+            break
+    if best is None:
+        return [f"found {found} pauses, need {n - 1}: voice these lines one by one (redo)"]
+    bounds, dr = best
+    warns = [w for i, t in enumerate(texts) if (w := _cut_check(take, bounds[2 * i], bounds[2 * i + 1], t, out / f"{first + i:02d}.wav"))]
+    return warns + [f"{first + i:02d}: SPLIT DRIFT, clip is {math.exp(x):.2f}x its share of the words, a phrase likely crossed "
+                    f"a cut: listen, then `redo <script> {first + i}`" for i, x in enumerate(dr) if abs(x) > DRIFT]
 
 
 WORDS: dict[int, list] = {}  # line index -> [[word, start, end], ...] in seconds from the clip's start
@@ -697,7 +725,9 @@ class Gemini:
         raise Unavailable(f"no Gemini budget left today (resets in {until_reset()})")
 
     def voice_take(self, texts: list[str], voice: str, out: Path, first: int) -> tuple[list[str], str]:
-        data, model = self._request("\n\n".join(texts), voice)
+        # One paragraph per line, each closed with a full stop, so the voice makes a real pause at every line boundary
+        # (a line without one runs straight into the next and the splitter has no gap to find).
+        data, model = self._request("\n\n".join(t.rstrip() + "." if t.rstrip()[-1:].isalnum() else t for t in texts), voice)
         self.prefer = model  # keep one model per video so the voice stays the same
         take = out / f"take-{first:02d}.wav"
         take.write_bytes(data)
@@ -838,6 +868,12 @@ def load_script(p: Path) -> tuple[dict, Path]:
     return sc, out
 
 
+def spoken(sc: dict) -> list[str]:
+    """What the voice reads: a line's "spoken" (a phonetic respelling, "Prag-ya") if set, else its "text".
+    Subtitles, captions and teaser.txt always use "text"."""
+    return [ln.get("spoken") or ln["text"] for ln in sc["lines"]]
+
+
 def report(sc: dict, out: Path) -> None:
     lines, end = sc["lines"], sc.get("end")
     for i, ln in enumerate(lines):
@@ -876,7 +912,7 @@ def configure(p, style: str, model: str | None) -> None:
 def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
           voice: str | None = None, style: str | None = None, model: str | None = None) -> None:
     sc, out = load_script(path)
-    texts = [ln["text"] for ln in sc["lines"]]
+    texts = spoken(sc)
     voice = sc.get("voice", "") if voice is None else voice
     style = sc.get("style", "") if style is None else style
     model = model or sc.get("model")
@@ -1039,7 +1075,7 @@ def main() -> None:
         speak(Path(args[1]), provider, int(args[2]), yes, voice, style, model)
     elif cmd == "split":
         sc, out = load_script(Path(args[1]))
-        warns = split_by_pauses(Path(args[2]), [ln["text"] for ln in sc["lines"]], out)
+        warns = split_by_pauses(Path(args[2]), spoken(sc), out)
         print("\n".join(warns) or "split ok")
         report(sc, out)
     elif cmd == "note":

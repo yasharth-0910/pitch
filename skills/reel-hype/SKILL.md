@@ -10,5 +10,6 @@ This is a preset of the `pitch` skill. Find it in the sibling folder `../pitch/`
 - types: `short` and `teaser`
 - motion: `wild` (load `blocks/motion.js`; see the `wild` column and its safety rules in `../pitch/recipes/presets.md`)
 - effort: `standard`
+- music: a composed `kinetic` track, unless the user names a genre or brings their own (`../pitch/recipes/music.md`)
 
 Wild changes the motion, not the rules: real screens stay the star, key lines stay readable, no more than 3 flashes a second. Anything the user says on top wins (for example "quick", "max", "only the teaser", "with my track music/x.mp3").

@@ -6,7 +6,7 @@ Users rarely name flags. Map what they say, then confirm with the plan card belo
 
 | They say | Archetype | Music | Voice + style | Motion, pacing | Effort |
 |---|---|---|---|---|---|
-| "sick fast video", "make it hype", "go crazy" | `kinetic-mono` | `phonk` or `dnb` | `Fenrir`, "fast, punchy, grinning" (or none in a `short`) | `wild`, slams on beats | `standard` |
+| "sick fast video", "make it hype", "go crazy" | `kinetic-mono` | `kinetic` (`phonk` only if they ask for it) | `Fenrir`, "fast, punchy, grinning" (or none in a `short`) | `wild`, slams on beats | `standard` |
 | "Apple-clean", "premium", "minimal and polished" | `hardware-clean` | `ambient-pulse` or `calm` | `Algieba`, "calm, warm, precise" | `calm` to `bold`, long holds | `standard` |
 | "Linear / Vercel look", "crisp", "sharp dark UI" | `swiss-editorial` (dark: ink as background) | `minimal-tech` | `Iapetus`, "clear, confident, even" | `bold`, cuts on bar lines | `standard` |
 | "chaotic hacker energy", "terminal vibes", "cyberpunk" | `terminal-noir` | `breakbeat` or `dnb` | `Algenib`, "low, dry, quick" | `wild` to `insane` | `standard` |

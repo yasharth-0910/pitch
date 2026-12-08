@@ -28,17 +28,20 @@ uv run --no-project --with numpy python $SK/scripts/compose.py --genre house --s
 | `uk-garage` | 132 | 2-step shuffle, skippy kicks, chopped chord stabs: playful launches, social Shorts |
 | `dnb` | 172 | fast breakbeats, a rolling reese bass: speed, performance, fast dev tools |
 | `minimal-tech` | 126 | dry clicks, rimshots, deep sub, hypnotic: infra, CLIs, serious tools |
-| `indie-electro` | 118 | driving eighth-note bass, bright arps, claps: consumer and creative tools |
+| `indie-electro` | 118 | driving eighth-note bass, muted arps, claps: consumer and creative tools |
 | `jazz-hop` | 88 | swung boom-bap, jazzy seventh chords, soft keys: indie makers, notes and writing apps |
 | `phonk` | 140 | cowbell melody, distorted 808s, dark drive: gaming, edgy hype edits |
 | `ambient-pulse` | 96 | soft pulsing pads, a gentle kick, airy: AI and research tools, calm teasers |
 | `breakbeat` | 130 | broken beats, punchy snares, an acid bass: bold teasers, hacker tools |
 | `editorial` | 92 | restrained and modern: a warm low-mid pulse, soft attacks, a quiet rim-and-shaker groove, no plucks or chip leads: paper and ink looks, serious engineering products |
+| `kinetic` | 128 | the clean high-energy default: tight punchy drums, warm sub bass, muted synth stabs, a fill every 4 bars and a hard drop, no chimes: hype reels and launches |
 
-**`editorial` vs `breakbeat` vs `ambient-pulse`:** pick `editorial` when the look is paper, ink, grids and real data (`swiss-editorial`, research, infra, compilers, anything that should feel considered rather than hyped), and under a calm voice-over that still needs a pulse. It has no riser, no drop hit and almost nothing above 3 kHz, so it never sounds bouncy. Pick `breakbeat` when the edit is `bold` or louder and the cuts hit hard. Pick `ambient-pulse` when the mood is airy and floating (bells, wide pads) rather than grounded.
+**High energy (120 to 132 BPM):** use `kinetic` for `/reel-hype` and any `wild` edit unless the user names a genre or brings a track. It has no bells and no arcade plucks. `phonk` (a cowbell melody) and `chiptune` (8-bit squares) are loud, narrow sounds on purpose: only when the user asks for that sound. For calmer cuts use `editorial` (92 BPM).
+
+**`editorial` vs `breakbeat` vs `ambient-pulse`:** pick `editorial` when the look is paper, ink, grids and real data (`swiss-editorial`, research, infra, compilers, anything that should feel considered rather than hyped), and under a calm voice-over that still needs a pulse. It has no riser, no drop hit and almost nothing above 3 kHz, so it never sounds bouncy. Pick `breakbeat` when the edit is `bold` or louder and the cuts hit hard. Pick `ambient-pulse` when the mood is airy and floating (soft keys, wide pads) rather than grounded.
 
 How it's built:
-- **Arrangement:** an intro, a build with a riser and a snare roll, the drop on the first bar line at or after `--drop-at`, the main section with a melody that varies every other bar, and an ending that resolves on the last bar.
+- **Arrangement:** an intro, a build with a riser and a snare roll, the drop on the first bar line at or after `--drop-at`, the main section with a melody that varies every other bar (from 116 BPM up it sits lower, is low-passed and, except in `hype` and `chiptune`, plays two bars then rests two), and an ending that resolves on the last bar.
 - **Sync:** it writes `music.cues.json` next to the track, with the tempo, beat, bar times, the drop and the sections. Put `bpm` into `CONFIG.bpm`, keep `audioFrom: 0`, and every `b(n)` lands on the track's beats; put the reveal at `cues.drop`.
 - **Loudness:** about -14 LUFS, peaks near -1.5 dBFS. `mix.py` normalizes again when a voice is added.
 - **Variation:** `--seed` picks the progression and melody; `--variant N` (default: from the seed) picks the arrangement: drum groove, bassline, lead sound and arc (straight, a breakdown bar before the end, or a lift an octave up in the second half). `--bpm` and `--key` move tempo and pitch. The picks land in `cues.json` under `"variation"`. Record genre + seed + variant in the history so the next video doesn't repeat them. The same arguments always give the same file, byte for byte.

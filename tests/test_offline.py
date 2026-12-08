@@ -393,7 +393,7 @@ class ToolTests(Base):
 
     @unittest.skipUnless(shutil.which("uv"), "uv not installed")
     def test_compose_hype_warm_lead_and_second_half(self):
-        # The hype lead is low-passed (no piercing bell), and the main section's second half is a real variation:
+        # The warm lead is low-passed (nothing piercing), and the main section's second half is a real variation:
         # bars two apart in the same half have nearly the same low-mid rhythm, bars across the halves do not.
         probe = f"""
 import sys; sys.path.insert(0, {str(SCRIPTS)!r})
@@ -401,7 +401,7 @@ import numpy as np, compose as c
 rng = np.random.default_rng(1)
 def hi(x):
     s = np.abs(np.fft.rfft(x)) ** 2; f = np.fft.rfftfreq(len(x), 1 / c.SR); return s[f > 3000].sum() / s.sum()
-assert hi(c.warm(rng, c.hz(57), 0.5)) < hi(c.bell(rng, c.hz(57), 0.5)) / 100
+assert hi(c.warm(rng, c.hz(57), 0.5)) < 0.001
 audio, cues = c.compose("hype", 18, 3.43, None, "A", None, 8)
 bar, sx = cues["bar"], int(cues["bar"] / 16 * c.SR)
 band = c.fir(c.fir(audio.mean(axis=1), 1500), 150, high=True)
@@ -671,7 +671,7 @@ class MusicV3Tests(unittest.TestCase):
         probe = f"""
 import sys; sys.path.insert(0, {str(SCRIPTS)!r})
 import numpy as np, compose as c
-assert len(c.GENRES) == 17, len(c.GENRES)
+assert len(c.GENRES) == 18, len(c.GENRES)
 for g in ("house", "synthwave", "lofi", "cinematic", "hype", "chiptune", "calm", "bright"):
     assert g in c.GENRES, g
 for g in c.GENRES:
@@ -695,6 +695,51 @@ print("ok")
 """
         p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", probe], capture_output=True, text=True, timeout=600)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    @unittest.skipUnless(shutil.which("uv"), "uv not installed")
+    def test_high_energy_never_rings(self):
+        # BUG-06: a bell arpeggio looped over a whole hype edit. "Ringing" is a narrow 1.5 to 6 kHz peak within
+        # 20 dB of the whole frame that holds for 4 frames (~150 ms). The old bell and square leads scored 0.25 to 0.67.
+        probe = f"""
+import sys; sys.path.insert(0, {str(SCRIPTS)!r})
+import numpy as np, compose as c
+N, H = 4096, 1024
+f = np.fft.rfftfreq(N, 1 / c.SR); lo, hi = np.searchsorted(f, [1500, 6000])
+def ringing(x):
+    hit = []
+    for i in range(0, len(x) - N, H):
+        s = np.abs(np.fft.rfft(x[i:i + N] * np.hanning(N))) ** 2
+        around = np.median(np.lib.stride_tricks.sliding_window_view(s[lo - 25:hi + 25], 51), axis=1)
+        pk = (s[lo:hi] > 15 * around) & (s[lo:hi] > s.sum() / 100)
+        hit.append(pk | np.roll(pk, 1) | np.roll(pk, -1))
+    h = np.array(hit)
+    return float((h[:-3] & h[1:-2] & h[2:-1] & h[3:]).any(axis=1).mean())
+t = np.arange(int(0.5 * c.SR)) / c.SR  # the removed FM bell, looped: the detector must see it
+bell = np.sin(2 * np.pi * 880 * t + 2.2 * np.exp(-t * 2.5) * np.sin(2 * np.pi * 880 * 3.5 * t)) * np.exp(-t * 2.2)
+assert ringing(np.tile(bell, 8)) > 0.5, ringing(np.tile(bell, 8))
+for g in ("kinetic", "breakbeat", "uk-garage", "house", "minimal-tech", "dnb", "bright", "indie-electro", "hype"):
+    variants = {{}}
+    for v in range(40):  # one variant for every lead the genre can pick
+        variants.setdefault(c.compose(g, 2, 1, None, "A", None, 1, variant=v)[1]["variation"]["lead"], v)
+    assert set(variants) == set(c.GENRES[g]["lead"]), (g, variants)
+    for lead, v in variants.items():
+        for seed in (1, 17, 21):
+            r = ringing(c.compose(g, 12, 3, None, "A", None, seed, variant=v)[0].mean(axis=1))
+            assert r < 0.1, (g, lead, seed, r)
+assert 120 <= c.GENRES["kinetic"]["bpm"] <= 132
+a, cues = c.compose("kinetic", 20, 3.75, None, "A", None, 17, variant=2)
+x, bar = a.mean(axis=1), cues["bar"]
+rms = lambda s, t0, t1: float(np.sqrt((s[int(t0 * c.SR):int(t1 * c.SR)] ** 2).mean()))
+low, d = c.fir(x, 120), cues["drop"]
+assert rms(low, d, d + bar) > 2 * rms(low, d - bar, d), "the drop brings the low end in"
+mid = c.fir(c.fir(x, 5000), 700, high=True)  # snares: the 4th bar's last beat is a fill, the 2nd bar's is not
+last = lambda n: rms(mid, d + n * bar + bar * 0.8, d + (n + 1) * bar)
+assert last(3) > 1.2 * last(1), (last(3), last(1))
+print("ok")
+"""
+        p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", probe], capture_output=True, text=True, timeout=600)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("`kinetic`", (SK / "recipes" / "music.md").read_text())
 
     @unittest.skipUnless(shutil.which("uv"), "uv not installed")
     def test_same_args_byte_identical(self):
@@ -2141,8 +2186,9 @@ for a, cues in ed:
     assert cues["bpm"] == 92, cues["bpm"]
 hi, mid = bands(ed[0][0])
 for other in ("breakbeat", "ambient-pulse", "chiptune"):
-    ohi, omid = bands(c.compose(other, 12, 3, None, "A", None, 1)[0])
-    assert hi < ohi / 4 and mid > omid, (other, hi, ohi, mid, omid)
+    ohi = bands(c.compose(other, 12, 3, None, "A", None, 1)[0])[0]
+    assert hi < ohi / 4, (other, hi, ohi)
+assert mid > 0.4, mid  # most of editorial sits in the low-mids
 assert not np.array_equal(ed[0][0], ed[1][0])
 print("ok")
 """

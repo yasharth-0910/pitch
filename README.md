@@ -78,7 +78,7 @@ Finished files land in `demo-output/` (scratch files stay in pitch's cache): the
 
 | | |
 |---|---|
-| Genres (16) | house, synthwave, lofi, cinematic, hype, chiptune, calm, bright, uk-garage, dnb, minimal-tech, indie-electro, jazz-hop, phonk, ambient-pulse, breakbeat |
+| Genres (18) | house, synthwave, lofi, cinematic, hype, chiptune, calm, bright, uk-garage, dnb, minimal-tech, indie-electro, jazz-hop, phonk, ambient-pulse, breakbeat, editorial, kinetic |
 | Variation | `--seed` picks the melody, `--variant` the groove, bassline, lead and arc; same arguments, byte-identical file |
 | Your track | tempo, beats and drop detected so cuts land on the beat |
 | Sound effects | 33 CC0 sounds (19 from Kenney, 14 synthesized), about 190 KB |

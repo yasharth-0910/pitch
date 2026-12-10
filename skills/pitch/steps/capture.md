@@ -3,12 +3,16 @@
 Find the project's type in `recipes/capture.md` and follow its notes. Every type falls back down the same ladder; say in the plan which rung you used:
 
 1. **Run it and capture live.**
-2. **Use media already in the repo.**
+2. **Use media already in the repo,** and any recording the user dropped into `demo-output/rec/` (below).
 3. **Rebuild faithfully from source,** labeled as a recreation.
 4. **Ask the user** for screenshots or a recording, with an exact shot list.
 5. **Tell the story from real code and output.**
 
-**Two strikes, then ask.** If the dev server won't start, or a page is behind a login or keeps failing, try one fix (the documented command, a seeded test account the project ships). On the second failure stop: never loop, never fake the UI. Ask the user for 2 to 4 screenshots or a short screen recording of the exact flows (name them), saved into `demo-output/byo/` (move them to `$WORK/byo/` before delivery), and carry on with those.
+**Two strikes, then ask.** If the dev server won't start, or a page is behind a login or keeps failing, try one fix (the documented command, a seeded test account the project ships). On the second failure stop: never loop, never fake the UI. Ask the user for 2 to 4 screenshots of the exact flows (name them), saved into `demo-output/byo/` (move them to `$WORK/byo/` before delivery), or a short screen recording saved into `demo-output/rec/`, and carry on with those.
+
+## User recordings in `demo-output/rec/`
+
+Before planning, list `demo-output/rec/` (and `$WORK/byo/`) for `.mp4`, `.mov`, `.mkv` and `.webm` files. Each one is real footage: run `python3 $SK/scripts/clips.py probe <file>`, watch it (a contact sheet from `ref.py` works), and use it as a capture. A recording the user made beats anything you would reconstruct.
 
 ## Tools
 
@@ -22,6 +26,32 @@ $E $SK/scripts/capture.cjs $WORK/shots.json
 - each page is scanned for keys, tokens, emails and phone numbers first. A match skips the shot and names the pattern, never the value;
 - `"read"` saves values shown on the page to `captures.json`, so any fact you put on screen can be checked;
 - raise `"wait"` for pages that fade things in.
+
+**Live interaction (a web app, or an Electron / Chromium dev build):**
+```bash
+$E $SK/scripts/record.cjs --url http://localhost:3000/ --actions $WORK/actions.json --out $WORK/rec/login
+$E $SK/scripts/record.cjs --cdp-url http://127.0.0.1:9222 --actions $WORK/actions.json --out $WORK/rec/login
+```
+- clicks, typing, keys, hovers and scrolls from a declarative `actions.json` (the top of `record.cjs` lists every action); never hand-roll CDP scripts in a scene;
+- the viewport and scale are forced (default 1440x900 at 2x: 2880x1800 frames), so a recording never comes out at the display's own scale;
+- `--url` opens a fresh in-memory window (about 30 fps at 2x). `--cdp-url` attaches to an app the user already started with `--remote-debugging-port=9222` (about 15 fps at 2x); it never opens the user's own browser profile or Keychain;
+- the same privacy rules as `capture.cjs`: localhost only, the page scanned after every action, a match deletes the recording;
+- give the clicks that matter a `"label"` (`"submit"`), so the scene can land them on a spoken word;
+- writes frames plus `manifest.json` / `manifest.js` (frames with real times, pointer and click events); `blocks/footage.js` and `UIStage` play it frame-exact with their own crisp cursor and ripple. `--cursor` bakes a cursor into the frames too.
+
+Use `capture.cjs` for still states, `record.cjs` for motion you need to see happen (a load, a click and its result, a scroll).
+
+**Pre-recorded clips (anything pitch can't drive: Unreal / Unity / Godot games, native iOS and Android apps, desktop GPU apps, OBS or Cmd+Shift+5 recordings):**
+```bash
+python3 $SK/scripts/clips.py probe demo-output/rec/gameplay.mov
+python3 $SK/scripts/clips.py ingest demo-output/rec/gameplay.mov --out $WORK/rec/gameplay --start 12 --end 20 [--speed 2] [--audio keep]
+```
+- `--start` / `--end` trim, `--speed` speeds up or slows down, `--fps 30` makes a variable frame rate phone or screen recording constant, `--width 1920` (never upscales), `--format jpg|png`;
+- colors come out as true sRGB: Display P3, BT.601 and BT.2020 sources are converted, and HDR is tone-mapped when ffmpeg has `zscale` (otherwise it warns: ask for an SDR export);
+- `--audio keep` writes `clip-audio.wav` (same span, same speed) for the game's or app's own sound: `mix.py --clip-audio` or `sfx("<path>", t)` layers it under the music;
+- writes the same `manifest.json` as `record.cjs`, with no pointer events (add your own `UIStage` `cursor` if a click should show).
+
+The workflow for a game or mobile app: ask the user for a short recording of each flow on the shot list (name the moments), saved into `demo-output/rec/`. Suggest the tool their stack already has: Unreal's Movie Render Queue or Sequencer (or `Saved/VideoCaptures`), Unity Recorder, OBS, `xcrun simctl io booted recordVideo out.mov` for an iOS simulator, `adb shell screenrecord /sdcard/out.mp4` for Android, Cmd+Shift+5 on a Mac. Never install an engine or an SDK. Then probe, ingest only the seconds you need, and stage them.
 
 **CLI or library:**
 ```bash
@@ -51,7 +81,7 @@ Never run `sudo`. Never change the user's real databases, accounts or production
 
 ## Turning shots into motion
 
-Flat screenshots on black are on the banlist. Frame them the way the archetype does: a device or window with soft depth (`hardware-clean`, where `blocks/wall.js` can stage several captures), a grid crop with a rule (`swiss-editorial`), terminal chrome (`terminal-noir`), `blocks/browser.js` for a web product's closing beat, `blocks/ui-stage.js` for a lit 3D stage with a cursor and a match-cut lift-off (`studio-3d`). At effort `max`, give at least one section that archetype's staging.
+Flat screenshots on black are on the banlist. Recordings play through `Footage.mount` or `UIStage.mount(el, { footage: { src: ... } })` (`steps/build.md`). Frame them the way the archetype does: a device or window with soft depth (`hardware-clean`, where `blocks/wall.js` can stage several captures), a grid crop with a rule (`swiss-editorial`), terminal chrome (`terminal-noir`), `blocks/browser.js` for a web product's closing beat, `blocks/ui-stage.js` for a lit 3D stage with a cursor and a match-cut lift-off (`studio-3d`). At effort `max`, give at least one section that archetype's staging.
 
 ## Before moving on
 

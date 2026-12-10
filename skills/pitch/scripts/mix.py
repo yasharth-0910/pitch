@@ -1,7 +1,7 @@
 """Lay the voice-over on a rendered video: each line at its time, music dipped under it.
 
 Usage: python3 mix.py <video.mp4> <script.json> <out.mp4> [--scenes scenes.json] [--target youtube|social] [--levels]
-                     [--track music.wav [--track-from S]]
+                     [--track music.wav [--track-from S]] [--clip-audio clip-audio.wav:START:GAIN_DB ...]
 - Sync check first (exit 1, nothing written, one line per problem): a VO clip starts more than 0.10 s before its scene
   or ends more than 0.25 s after it; two clips overlap; more than 3.5 s of dead air between lines that is not a
   marked hold; a clip runs past the end of the video.
@@ -14,6 +14,9 @@ Usage: python3 mix.py <video.mp4> <script.json> <out.mp4> [--scenes scenes.json]
 - The picture is copied untouched (frame 0 poster included). The video's own audio is the music bed;
   with no audio stream the output has the voice alone. --track uses that file as the bed instead (a compose.py
   --track cut, or any track from --track-from S seconds), trimmed or padded to the video.
+- --clip-audio WAV:START:GAIN_DB (repeatable): a recording's own sound (clips.py --audio keep: game or app effects)
+  placed at START seconds, GAIN_DB louder or quieter, mixed into the bed after its loudness step, so it dips under the
+  voice with the music. With no music it is the bed on its own.
 - How it mixes (config.json "audio"):
   1. voice and music are each brought to the same loudness (voice_lufs, music_lufs), so any voice
      provider or synth sits the same way;
@@ -163,7 +166,20 @@ def main() -> None:
     ap.add_argument("--levels", action="store_true")
     ap.add_argument("--track", type=Path, help="a music file to use as the bed instead of the video's own audio")
     ap.add_argument("--track-from", type=float, default=0.0, help="seconds into --track at video time 0")
+    ap.add_argument("--clip-audio", action="append", default=[], metavar="WAV:START:GAIN_DB",
+                    help="a clip's own sound at START s and GAIN_DB (repeatable)")
     opt = ap.parse_args()
+    extra = []
+    for spec in opt.clip_audio:
+        try:
+            f, at, g = spec.rsplit(":", 2)  # from the right: the path may hold a colon
+            extra.append((Path(f), float(at), float(g)))
+        except ValueError:
+            ap.error(f"--clip-audio {spec!r}: expected WAV:START:GAIN_DB, such as clip-audio.wav:4.5:-6")
+        if not extra[-1][0].is_file():
+            sys.exit(f"missing {extra[-1][0]}")
+        if extra[-1][1] < 0:
+            ap.error(f"--clip-audio {spec!r}: START can't be negative")
     video, script, out, target = opt.video, opt.script, opt.out, opt.target
     if out is None and not opt.levels:
         ap.error("an output path is needed unless --levels")
@@ -192,6 +208,8 @@ def main() -> None:
     if opt.track:
         inputs += ["-ss", f"{opt.track_from:.4f}", "-i", str(opt.track)]
         bed = f"[{len(clips) + 1}:a]"
+    first = len(clips) + 1 + (1 if opt.track else 0)
+    inputs += [x for f, _, _ in extra for x in ("-i", str(f))]
     voice = ";".join(
         f"[{n + 1}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={int(t * 1000)}:all=1[v{n}]"
         for n, (_, t) in enumerate(clips)
@@ -201,12 +219,22 @@ def main() -> None:
         f"{voice};{mix}amix=inputs={len(clips)}:normalize=0,apad=whole_dur={dur:.3f},atrim=0:{dur:.3f},"
         f"loudnorm=I={A['voice_lufs']}:TP=-2:LRA=7,aresample=48000[vo]"
     )
+    beds = []
     if has_music:
         graph += (
             f";{bed}aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={dur:.3f},atrim=0:{dur:.3f},"
-            f"loudnorm=I={A['music_lufs']}:TP=-2:LRA=11,aresample=48000,"
-            f"volume='{duck_expr(spans)}':eval=frame[music]"
+            f"loudnorm=I={A['music_lufs']}:TP=-2:LRA=11,aresample=48000[bed]"
         )
+        beds.append("[bed]")
+    for j, (_, at, g) in enumerate(extra):
+        ms = int(at * 1000)
+        graph += (f";[{first + j}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,adelay={ms}:all=1,"
+                  f"apad=whole_dur={dur:.3f},atrim=0:{dur:.3f}[ca{j}]")
+        beds.append(f"[ca{j}]")
+    if beds:
+        has_music = True
+        graph += (f";{''.join(beds)}{f'amix=inputs={len(beds)}:normalize=0,' if len(beds) > 1 else ''}"
+                  f"volume='{duck_expr(spans)}':eval=frame[music]")
     tgt = A["target_lufs"][target]
 
     with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,7 @@ Pitch is an agent skill that turns the project in your current folder into launc
 
 https://github.com/user-attachments/assets/46d7016a-e5de-448f-b2ee-060451d4f735
 
-> **v0.3.3.** Cleaner voice takes: the pause splitter checks every cut against the script, retries when a phrase drifts into the next clip and flags what it can't fix. Spoken phonetic overrides for names the voice gets wrong, a new kinetic genre for hype reels, and icons in exact sRGB. Pitch's own launch video on [pitch.yasharth.xyz](https://pitch.yasharth.xyz) was made with this release. The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich); the v0.3 additions are covered by the offline tests. Codex and other agents read the same files but are untested.
+> **v0.4.1.** A studio motion engine (a camera rig, scanner wipes, split-flaps, a lit 3D UI stage) and five Reveal Archetypes that set framing, pacing and polarity. New music genres plus `--track` for your own song, a fast `--preview` draft render, native Whisper word timings and J/L-cuts in the voice sync. v0.4.1 adds live interaction recording over CDP (`record.cjs`: crisp 2x clicks, typing and scrolling) and external clip ingestion (`clips.py`) for games, native mobile and desktop apps, and OBS or Cmd+Shift+5 recordings, both played frame-exact by `blocks/footage.js`. The v0.2 pipeline is tested end to end in Claude Code on a web game (2048), a CLI (pyfiglet) and a library (Rich); the v0.3 and v0.4 additions are covered by the offline tests. Codex and other agents read the same files but are untested.
 
 ## Install
 
@@ -98,7 +98,7 @@ Finished files land in `demo-output/` (scratch files stay in pitch's cache): the
 |---|---|
 | Archetypes (6) | `hardware-clean`, `swiss-editorial`, `terminal-noir`, `kinetic-mono`, `brutalist-pixel`, `arcade-punch`: strict 3-color palettes, font stacks, motifs, pacing, music and voice defaults. Picked from your project's domain and brand, never a default |
 | Reveal archetypes (5) | `fragmented-dark`, `cause-effect`, `physical-mechanism`, `editorial-broadsheet`, `lab-notebook`: framing, pacing, polarity and transitions, with a motion intensity dial (`editorial`, `kinetic`, `studio-3d`) |
-| Blocks | a staged 3D UI frame (tilt, shadow, cursor, scroll, match-cut lift-off), studio moves (camera rig, scanner wipe, split-flap, slot-roll counters, layered cards, scan sweep and stamp, barrier lock, beams and waveforms), a 3D screenshot wall, polarity-flip cards and `01 / 03` counters, browser chrome with URL typing and a CTA click, pixel-dither wipes (pixel looks only), plus motion, terminal playback, captions and clip playback. One or two per video, all seekable and frame-exact |
+| Blocks | a staged 3D UI frame (tilt, shadow, cursor, scroll, match-cut lift-off), studio moves (camera rig, scanner wipe, split-flap, slot-roll counters, layered cards, scan sweep and stamp, barrier lock, beams and waveforms), a 3D screenshot wall, polarity-flip cards and `01 / 03` counters, browser chrome with URL typing and a CTA click, pixel-dither wipes (pixel looks only), plus motion, terminal playback, captions and frame-exact footage playback with speed ramps and click-to-word sync. One or two per video, all seekable and frame-exact |
 | Anti-slop | banned copy ("supercharge", "seamless", "all-in-one"...), banned looks (purple glow cards, flat screenshots on black, uniform pacing, repeated layouts), and a stills audit before every render |
 | Fonts | Space Grotesk, JetBrains Mono, Silkscreen, Instrument Serif bundled (OFL, 128 KB), so offline renders never fall back |
 | Gate | legibility, alignment, real proof, distinct ending, anti-slop audit, no font fallback |
@@ -123,11 +123,13 @@ Nothing else: no telemetry. It skips `.env*` files and credentials, captures onl
 | `python3 $SK/scripts/ref.py <file \| folder \| URL> [--allow-remote]` | reference contact sheet and style numbers |
 | `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app |
 | `python3 $SK/scripts/term.py session.json` | record real terminal commands |
+| `$E $SK/scripts/record.cjs --url http://localhost:3000/ --actions a.json --out rec/login` | record clicks, typing and scrolling at 2x (`--cdp-url` attaches to a running dev build) |
+| `python3 $SK/scripts/clips.py probe \| ingest clip.mov --out rec/clip [--start S --end S --speed 2 --audio keep]` | turn a game, mobile or OBS recording into frame-exact sRGB footage |
 | `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop, layout and motion audit (`--json`) |
 | `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only] [--preview]` | render to mp4, rebuild only its audio, or a fast 720p 15 fps draft to check motion |
 | `uv run --no-project --with numpy python $SK/scripts/compose.py --genre phonk --seconds 22 --seed 4` | compose a soundtrack (`--list`) |
 | `python3 $SK/scripts/voice.py --probe \| --init-env \| --set-key \| --list-voices \| try \| speak` | voice-over (cuts takes on word boundaries with local Whisper when installed) |
-| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--scenes s.json] [--track music.wav]` | sync check, then voice over music, loudness-matched |
+| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--scenes s.json] [--track music.wav] [--clip-audio clip-audio.wav:S:dB]` | sync check, then voice over music, loudness-matched |
 | `python3 $SK/scripts/gate.py final.mp4 --type short --audit audit.json [--script s.json] [--repo .]` | the pass/fail check before delivery: video, loudness, sync, one voice model, layout audit, subtitles, clean `demo-output/`, clean repo |
 
 ## Troubleshooting

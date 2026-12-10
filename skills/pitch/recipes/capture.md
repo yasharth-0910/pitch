@@ -66,12 +66,12 @@ Run it locally, make 2 or 3 real requests with `curl` through `term.py` (or a ti
 
 | Type | Best rung today | Notes |
 |---|---|---|
-| Electron / Tauri desktop | 1: run the renderer's dev server and capture it like a web app | native menus and tray: rung 4 |
-| Native desktop (Swift, WinUI, Qt, GTK) | 2 or 4 | OS screen recording comes in v0.3 |
-| iOS / Android / React Native / Flutter | 2 or 4; Flutter and RN may have a web target (rung 1) | simulator recording comes in v0.3 |
+| Electron / Tauri desktop | 1: the renderer's dev server like a web app, or `record.cjs --cdp-url` on the dev build started with `--remote-debugging-port` | native menus and tray: rung 4 |
+| Native desktop (Swift, WinUI, Qt, GTK) | 2 or 4: the user's Cmd+Shift+5 or OBS recording in `demo-output/rec/`, through `clips.py` | |
+| iOS / Android / React Native / Flutter | 2 or 4: a simulator recording (`xcrun simctl io booted recordVideo`, `adb shell screenrecord`) through `clips.py`; Flutter and RN may have a web target (rung 1) | |
 | Web game driven by the DOM (2048-style, keyboard or click input) | 1, fully: seed `Math.random` in a capture step, send synthetic `keydown`/`click` events step by step, capture the states that matter, and use `"read"` to record facts (score, moves) | label scripted play as scripted |
-| Web game on a canvas (three.js, Phaser) | 1 for still moments, 4 for play | real-time recording comes in v0.3 |
-| Godot / Unity / Unreal | 2, then 4 with a shot list | engine renderers come in v0.4. Never install an engine. For Unreal, look in `Saved/Screenshots` and `Saved/VideoCaptures`, and read the `.uproject` for maps and sequences to name in the shot list |
+| Web game on a canvas (three.js, Phaser) | 1: `record.cjs` for real-time play, `capture.cjs` for still moments | label scripted play as scripted |
+| Godot / Unity / Unreal | 2, then 4 with a shot list: the user's Movie Render Queue, Unity Recorder or OBS clip in `demo-output/rec/`, through `clips.py` | Never install an engine. For Unreal, look in `Saved/Screenshots` and `Saved/VideoCaptures`, and read the `.uproject` for maps and sequences to name in the shot list |
 | AI / LLM app | 1 only with the user's OK (it may spend their credits); else 2 or recorded fixtures | label recorded runs |
 | Bot (Discord, Slack, Telegram) | 3: run the bot logic on fixtures and show real replies in a chat view styled like the platform, labeled as a recreation | no real servers or users |
 | Data / ML / notebook | 2: saved outputs, real charts, eval tables | don't retrain anything |

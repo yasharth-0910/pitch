@@ -2,7 +2,7 @@
 
 For each video (a voiced one only after its voice clips exist and its scene times are locked, `steps/plan.md`):
 1. Copy `$SK/template/` to `$WORK/<type>/`.
-2. Copy in fresh from the skill, every time: the file `python3 $SK/scripts/setup.py --gsap` prints (`gsap.min.js`), `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`, `dither.js`, `wall.js`, `polarity.js`, `browser.js`, `ui-stage.js`; load them after `motion.js`), the captures (`shots/`), recordings (`.rec.js`), word timings (`-words.js`), the fonts (the project's own files, or `$SK/assets/fonts/` copied as `fonts/` with `<link rel="stylesheet" href="fonts/fonts.css">` in the head) and the music.
+2. Copy in fresh from the skill, every time: the file `python3 $SK/scripts/setup.py --gsap` prints (`gsap.min.js`), `$SK/blocks/motion.js`, any other block used (`terminal.js`, `captions.js`, `dither.js`, `wall.js`, `polarity.js`, `browser.js`, `footage.js`, `ui-stage.js`; load them after `motion.js`, `footage.js` before `ui-stage.js`), the captures (`shots/`), recordings (`.rec.js`; `record.cjs` / `clips.py` folders, frames plus `manifest.js`, copied as `footage/<name>/`), word timings (`-words.js`), the fonts (the project's own files, or `$SK/assets/fonts/` copied as `fonts/` with `<link rel="stylesheet" href="fonts/fonts.css">` in the head) and the music.
 3. Set `CONFIG` in `scene.js`:
    - size and fps from `config.json`;
    - `out: "<absolute path of $OUT>/<type>.mp4"` (the page lives in `$WORK`, so a relative path would miss the project);
@@ -33,7 +33,19 @@ These are mechanics only; their look and motion come from the design.
 | `Wall.mount` | 3D perspective wall of real screenshots, drifting columns | top of `blocks/wall.js` |
 | `Polarity.mount` / `.counter` | crisp 3-color polarity flips; `01 / 03` counters with real labels | top of `blocks/polarity.js` |
 | `Browser.mount` | browser chrome, URL typing, cursor click on the real CTA with a ripple | top of `blocks/browser.js` |
-| `UIStage.mount` | a real capture or frame sequence staged in a lit 3D world: tilt, shadow, vignette, cursor and ripple, smooth scroll, match-cut lift-off | top of `blocks/ui-stage.js` |
+| `UIStage.mount` | a real capture, frame sequence or recording (`footage:`) staged in a lit 3D world: tilt, shadow, vignette, cursor and ripple, smooth scroll, match-cut lift-off | top of `blocks/ui-stage.js` |
+| `Footage.mount` | frame-exact playback of a `record.cjs` or `clips.py` recording: speed ramps, focal crop, `alignEvent` | top of `blocks/footage.js` |
+
+## Recorded footage
+
+Load the recording's `footage/<name>/manifest.js`, then `footage.js`. `Footage.mount(el, { src: "footage/<name>", from, speed, crop, align })` plays it on scene time:
+- **speed ramps:** `speed: [[b(4), 20], [b(5), 20], [b(5.5), 1]]` runs a slow load at 20x and eases into real time for the click;
+- **focal crop:** `crop: [[b(4), [0, 0, 1]], [b(6), [0.4, 0.3, 0.5]]]` pans and zooms on the source;
+- **sync a click to the voice:** `align: ["submit", Footage.word("deploy")]` (or `player.alignEvent("submit", t)`) shifts playback so the recorded click labelled `submit` lands on the word's Whisper time from the `-words.js` file;
+- **in 3D:** `UIStage.mount(el, { footage: { src, speed, crop, align }, from, to, lift })` stages it with shadow, vignette, the recording's own cursor path and click ripples, and the lift-off match cut. Leave `aspect` and `cursor` out to take the recording's.
+- **its sound:** `clips.py --audio keep` writes `clip-audio.wav`; with a voice-over pass `mix.py ... --clip-audio footage/<name>/clip-audio.wav:<start>:<gain_db>`, without one `sfx("footage/<name>/clip-audio.wav", <start>, <gain>)`.
+
+The template's `__ready` waits for `Footage.ready()`. Frames are drawn from images on a canvas, never a `<video>`: seekable and the same at every render.
 
 ## Craft
 

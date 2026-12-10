@@ -1937,7 +1937,7 @@ class V032ManifestTests(unittest.TestCase):
         entry = market["plugins"][0]
         self.assertEqual(market["owner"]["name"], "Yasharth Singh")
         for m in (load("plugin.json"), load(".claude-plugin/plugin.json"), load(".codex-plugin/plugin.json"), entry):
-            self.assertEqual(m["version"], "0.3.3")
+            self.assertEqual(m["version"], "0.4.1")
             self.assertEqual(m["author"], {"name": "Yasharth Singh", "url": "https://github.com/yasharth-0910"})
             self.assertEqual(m["homepage"], "https://pitch.yasharth.xyz")
             self.assertEqual(m["repository"], "https://github.com/yasharth-0910/pitch")
@@ -3222,6 +3222,491 @@ class V040ArchetypeDocsTests(unittest.TestCase):
         music = (SK / "recipes" / "music.md").read_text()
         for word in ("`noir-minimal`", "`cinematic-pulse`", "--track", "--archetype", "1.5 kHz"):
             self.assertIn(word, music)
+
+
+
+# ---------------- v0.4.1: live CDP recording, external clip ingestion, the footage player ----------------
+
+MANIFEST_KEYS = {"source", "width", "height", "dpr", "fps", "duration", "audio", "frames", "events"}
+
+REC_FIXTURE = """<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;height:3000px;background:#fff;font:16px sans-serif}
+#bar,#bar2,#bar3{position:fixed;top:0;width:60px;height:40px;background:#ff0000}#bar{left:0}#bar2{left:80px}#bar3{left:160px}
+#q{position:absolute;left:40px;top:100px;width:200px;height:30px}#go{position:absolute;left:300px;top:200px;width:120px;height:40px}</style></head>
+<body><div id="bar"></div><div id="bar2"></div><div id="bar3"></div><input id="q"><button id="go">Go</button>
+<script>
+go.addEventListener("click", () => { bar.style.background = "#00ff00"; });
+q.addEventListener("input", () => { if (q.value === "hi there") bar2.style.background = "#0000ff"; });
+addEventListener("scroll", () => { if (scrollY >= 500) bar3.style.background = "#00ff00"; });
+</script></body></html>"""
+
+REC_ACTIONS = {"actions": [
+    {"do": "waitForSelector", "selector": "#q"},
+    {"do": "click", "selector": "#q", "ms": 300, "label": "focus"},
+    {"do": "type", "text": "hi there", "delay": 30},
+    {"do": "click", "selector": "#go", "ms": 400, "label": "go"},
+    {"do": "scroll", "dy": 700, "ms": 500, "label": "down"},
+    {"do": "key", "key": "Enter"},
+]}
+
+# A dev build to attach to: its own debug port, a throwaway profile, and no sRGB flag (the recorder must cope).
+DEV_APP = r"""
+const { app, BrowserWindow } = require("electron");
+app.commandLine.appendSwitch("remote-debugging-port", process.argv[3]);
+app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+app.setPath("userData", process.argv[4]);
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 800, height: 600, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false } });
+  await win.loadURL(process.argv[2]);
+});
+"""
+
+
+def pixel(img: Path, x: int, y: int) -> tuple[int, ...]:
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(img), "-vf", f"crop=2:2:{x}:{y},format=rgb24", "-frames:v", "1",
+                          "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    return tuple(raw[:3])
+
+
+def assert_near(test: unittest.TestCase, got, want, tol: int, msg=""):
+    test.assertLessEqual(max(abs(a - b) for a, b in zip(got, want)), tol, f"{msg} got {got}, want {want}")
+
+
+def serve(folder: Path) -> HTTPServer:
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(folder)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class V041RecordTests(unittest.TestCase):
+    """record.cjs: declarative actions over CDP, forced viewport and DPR, true sRGB frames, a shared manifest."""
+
+    def setUp(self):
+        self.e = electron()
+        if not self.e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (self.tmp / "site").mkdir()
+        (self.tmp / "site" / "index.html").write_text(REC_FIXTURE)
+        (self.tmp / "actions.json").write_text(json.dumps(REC_ACTIONS))
+        self.srv = serve(self.tmp / "site")
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/"
+
+    def tearDown(self):
+        if hasattr(self, "srv"):
+            self.srv.shutdown()
+            self.srv.server_close()
+
+    def record(self, *mode, out="rec", fps="15"):
+        return subprocess.run([self.e, str(SCRIPTS / "record.cjs"), *mode, "--actions", str(self.tmp / "actions.json"),
+                               "--out", str(self.tmp / out), "--viewport", "640x400", "--dpr", "2", "--fps", fps],
+                              capture_output=True, text=True, timeout=120)
+
+    def check(self, out: Path, min_fps: float):
+        m = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(set(m), MANIFEST_KEYS)
+        self.assertEqual((m["source"], m["width"], m["height"], m["dpr"], m["audio"]), ("cdp", 640, 400, 2, None))
+        js = (out / "manifest.js").read_text()
+        self.assertTrue(js.startswith(f'(window.PITCH_FOOTAGE = window.PITCH_FOOTAGE || {{}})["{out.name}"]'), js[:80])
+        ts = [f["t"] for f in m["frames"]]
+        self.assertEqual(ts, sorted(set(ts)))
+        self.assertLess(ts[0], 0.1)
+        self.assertGreaterEqual(len(ts), min_fps * m["duration"], (len(ts), m["duration"]))
+        self.assertTrue(all((out / f["file"]).is_file() for f in m["frames"]))
+        self.assertFalse(sorted(set(f.name for f in out.glob("f*.jpg")) - {f["file"] for f in m["frames"]}))
+        first, last = out / m["frames"][0]["file"], out / m["frames"][-1]["file"]
+        dims = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(first)],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(dims, "1280,800")  # the forced 2x, whatever the display's own scale
+        assert_near(self, pixel(first, 60, 40), (255, 0, 0), 4, "true sRGB, not the display's profile:")
+        assert_near(self, pixel(last, 60, 40), (0, 255, 0), 4, "the click hit #go:")
+        assert_near(self, pixel(last, 220, 40), (0, 0, 255), 4, "the typed text reached the input:")
+        assert_near(self, pixel(last, 380, 40), (0, 255, 0), 4, "the page scrolled 500 px or more:")
+        ev = {e["label"]: e for e in m["events"] if e["label"]}
+        self.assertEqual([e["type"] for e in m["events"]], ["move", "click", "type", "click", "scroll", "key"])
+        self.assertEqual((ev["go"]["x"], ev["go"]["y"], ev["go"]["selector"]), (0.5625, 0.55, "#go"))  # #go's center / 640x400
+        self.assertEqual((ev["focus"]["x"], ev["focus"]["y"]), (0.225, 0.295))
+        self.assertLess(ev["focus"]["t"], ev["go"]["t"])
+        self.assertTrue(0 < ev["go"]["t"] < m["duration"])
+        return m
+
+    def test_web_mode_end_to_end(self):
+        r = self.record("--url", self.url)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Truncating", r.stderr)
+        self.check(self.tmp / "rec", min_fps=10)
+
+    def test_attach_mode_over_a_debug_port(self):
+        port = free_port()
+        (self.tmp / "dev.cjs").write_text(DEV_APP)
+        dev = subprocess.Popen([self.e, str(self.tmp / "dev.cjs"), self.url, str(port), str(self.tmp / "profile")],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            import time
+            import urllib.request
+            for _ in range(100):
+                try:
+                    pages = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1).read())
+                    if any(p.get("url", "").startswith(self.url) for p in pages):
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.2)
+            r = self.record("--cdp-url", f"http://127.0.0.1:{port}", out="att", fps="10")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.check(self.tmp / "att", min_fps=4)
+        finally:
+            dev.terminate()
+            dev.wait(timeout=20)
+
+    def test_refuses_remote_pages_and_deletes_a_recording_that_shows_a_secret(self):
+        r = self.record("--url", "http://example.com/")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not local", r.stderr)
+        (self.tmp / "actions.json").write_text(json.dumps({"actions": [
+            {"do": "click", "selector": "#q", "ms": 200}, {"do": "type", "text": "jane.doe@example.com", "delay": 5}]}))
+        r = self.record("--url", self.url, out="leak")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("email", r.stderr)
+        self.assertNotIn("jane.doe", r.stdout + r.stderr)  # the pattern is named, never the value
+        self.assertEqual(list((self.tmp / "leak").glob("f*.jpg")), [])
+        self.assertFalse((self.tmp / "leak" / "manifest.json").exists())
+
+
+def tagged_clip(path: Path, color: str, seconds: float, primaries="bt709", trc="bt709", audio=False, src=None) -> Path:
+    """A clip whose YUV really is BT.709 and whose tags say so (or claim other primaries, for a P3 source)."""
+    vf = f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries={primaries}:color_trc={trc}:colorspace=bt709:range=tv"
+    cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", src or f"color=c={color}:s=640x360:r=30:d={seconds}"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", f"sine=f=1000:d={seconds}:r=48000", "-c:a", "aac", "-shortest"]
+    subprocess.run([*cmd, "-vf", vf, "-c:v", "libx264", str(path)], check=True)
+    return path
+
+
+def p3_to_srgb(rgb):
+    lin = lambda c: c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4  # noqa: E731
+    enc = lambda c: 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055  # noqa: E731
+    v = [lin(x / 255) for x in rgb]
+    m = [[1.2249, -0.2247, 0], [-0.0420, 1.0419, 0], [-0.0197, -0.0786, 1.0979]]  # Display P3 to sRGB, both D65
+    return tuple(round(255 * enc(min(1, max(0, sum(a * b for a, b in zip(row, v)))))) for row in m)
+
+
+class V041ClipTests(unittest.TestCase):
+    """clips.py: probe, trim, speed, VFR to CFR, sRGB, clip audio, and mix.py --clip-audio."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+
+    def probe(self, f: Path) -> dict:
+        r = run_script("clips.py", "probe", f)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_probe_reports_size_rate_color_and_sound(self):
+        p = self.probe(tagged_clip(self.tmp / "a.mp4", "0x2b6cff", 2, primaries="smpte432", trc="iec61966-2-1", audio=True))
+        self.assertEqual((p["width"], p["height"], p["fps"], p["vfr"], p["codec"]), (640, 360, 30.0, False, "h264"))
+        self.assertAlmostEqual(p["duration"], 2.0, delta=0.05)
+        self.assertEqual((p["color_primaries"], p["color_transfer"], p["color_space"], p["hdr"], p["has_audio"]),
+                         ("smpte432", "iec61966-2-1", "bt709", False, True))
+        vfr = self.tmp / "vfr.mkv"  # 1 s at 24 fps, then 1 s at 60 fps: a variable frame rate file, as phones make
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=1", "-f", "lavfi",
+                        "-i", "testsrc2=s=320x180:r=60:d=1", "-filter_complex", "[0:v]settb=1/1000[a];[1:v]settb=1/1000[b];[a][b]concat=n=2:v=1[v]",
+                        "-map", "[v]", "-fps_mode", "vfr", "-c:v", "libx264", str(vfr)], check=True)
+        p = self.probe(vfr)
+        self.assertTrue(p["vfr"])
+        self.assertFalse(p["has_audio"])
+        r = run_script("clips.py", "ingest", vfr, "--out", self.tmp / "vfr")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        m = json.loads((self.tmp / "vfr" / "manifest.json").read_text())
+        self.assertEqual(len(m["frames"]), 60)  # exactly 2 s at a constant 30 fps
+        self.assertEqual([f["t"] for f in m["frames"][:3]], [0.0, 0.0333, 0.0667])
+
+    def test_ingest_trims_speeds_and_keeps_true_colors(self):
+        src = tagged_clip(self.tmp / "c.mp4", "0x2b6cff", 4, audio=True)
+        out = self.tmp / "clip"
+        out.mkdir()
+        (out / "f00999.png").write_bytes(b"stale")  # an earlier run's frame goes; other files stay
+        (out / "notes.txt").write_text("keep")
+        r = run_script("clips.py", "ingest", src, "--out", out, "--start", "1", "--end", "3", "--speed", "2", "--audio", "keep", "--format", "png")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        m = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(set(m), MANIFEST_KEYS)  # the same schema as record.cjs
+        self.assertEqual((m["source"], m["dpr"], m["fps"], m["events"], m["audio"]), ("clip", 1, 30.0, [], "clip-audio.wav"))
+        self.assertEqual((m["width"], m["height"]), (640, 360))  # --width 1920 never upscales
+        self.assertEqual(len(m["frames"]), 30)  # 2 s of source at 2x: 1 s at 30 fps
+        self.assertAlmostEqual(m["duration"], 1.0, delta=0.001)
+        self.assertEqual(m["frames"][-1], {"file": "f00030.png", "t": round(29 / 30, 4)})
+        self.assertFalse((out / "f00999.png").exists())
+        self.assertTrue((out / "notes.txt").exists())
+        self.assertAlmostEqual(wav_len(out / "clip-audio.wav"), 1.0, delta=0.03)  # same span, same speed
+        with wave.open(str(out / "clip-audio.wav")) as w:
+            self.assertEqual((w.getframerate(), w.getnchannels()), (48000, 2))
+        assert_near(self, pixel(out / "f00010.png", 300, 150), (0x2B, 0x6C, 0xFF), 4, "BT.709 read with its own matrix:")
+        self.assertIn('["clip"]', (out / "manifest.js").read_text())
+        r = run_script("clips.py", "ingest", src, "--out", self.tmp / "half", "--start", "0", "--end", "1", "--speed", "0.5", "--width", "320")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        m = json.loads((self.tmp / "half" / "manifest.json").read_text())
+        self.assertEqual((len(m["frames"]), m["width"], m["height"], m["audio"]), (60, 320, 180, None))  # slow motion, muted
+        self.assertTrue(m["frames"][0]["file"].endswith(".jpg"))
+        bad = run_script("clips.py", "ingest", src, "--out", self.tmp / "bad", "--start", "3", "--end", "2")
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_display_p3_source_is_converted_to_srgb(self):
+        rgb = (200, 100, 50)
+        hexc = "0x%02x%02x%02x" % rgb
+        for name, prim, trc in (("p3", "smpte432", "iec61966-2-1"), ("rec", "bt709", "bt709")):
+            r = run_script("clips.py", "ingest", tagged_clip(self.tmp / f"{name}.mp4", hexc, 1, prim, trc), "--out", self.tmp / name, "--format", "png")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("converted smpte432", r.stdout + run_script("clips.py", "ingest", self.tmp / "p3.mp4", "--out", self.tmp / "p3", "--format", "png").stdout)
+        assert_near(self, pixel(self.tmp / "rec" / "f00005.png", 300, 150), rgb, 4, "a BT.709 source stays put:")
+        assert_near(self, pixel(self.tmp / "p3" / "f00005.png", 300, 150), p3_to_srgb(rgb), 5, "P3 to sRGB:")
+
+    def test_mix_layers_clip_audio_under_the_voice(self):
+        s = self.tmp / "short.json"
+        s.write_text(json.dumps({"end": 6, "lines": [{"t": 0.3, "text": "one two three"}]}))
+        (self.tmp / "short-vo").mkdir()
+        (self.tmp / "short-vo" / "00.wav").write_bytes(to_wav(tone(2.0).tobytes()))
+        clip = tagged_clip(self.tmp / "game.mp4", "0x101010", 2, audio=True)
+        r = run_script("clips.py", "ingest", clip, "--out", self.tmp / "game", "--audio", "keep")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wav = self.tmp / "game" / "clip-audio.wav"
+
+        def band(video: Path, a: float, b: float) -> float:  # mean level of the 1 kHz clip sound (the voice is 220 Hz)
+            err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(video), "-af", f"atrim={a}:{b},bandpass=f=1000:w=200,volumedetect",
+                                  "-f", "null", "-"], capture_output=True, text=True).stderr
+            m = re.search(r"mean_volume: (-?[\d.]+|-inf) dB", err)
+            return float(m.group(1)) if m and m.group(1) != "-inf" else -200.0
+
+        for bed in (None, "loudnorm=I=-14:TP=-2"):  # the clip alone as the bed, then mixed with a music bed
+            video = make_video(self.tmp / f"v{bool(bed)}.mp4", 6, audio=bed)
+            plain, out = self.tmp / f"plain{bool(bed)}.mp4", self.tmp / f"sfx{bool(bed)}.mp4"
+            self.assertEqual(run_script("mix.py", video, s, plain).returncode, 0)
+            r = run_script("mix.py", video, s, out, "--clip-audio", f"{wav}:3.0:-3")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertGreater(band(out, 3.2, 4.8), band(plain, 3.2, 4.8) + 20, bed)  # the clip's sound is there from 3 s
+            self.assertLess(band(out, 0.0, 2.6), band(out, 3.2, 4.8) - 20, bed)  # and not before
+        r = run_script("mix.py", video, s, out, "--clip-audio", "nope.wav:1:0")
+        self.assertNotEqual(r.returncode, 0)
+        r = run_script("mix.py", video, s, out, "--clip-audio", f"{wav}:soon")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("WAV:START:GAIN_DB", r.stderr)
+
+
+def ramp_source_time(t: float, keys, offset: float, start: float = 0.0) -> float:
+    """Python twin of footage.js's speed integral, to check the block against."""
+    def A(x):
+        if x <= keys[0][0]:
+            return keys[0][1] * (x - keys[0][0])
+        acc = 0.0
+        for (t0, s0), (t1, s1) in zip(keys, keys[1:]):
+            if x <= t1:
+                p = (x - t0) / (t1 - t0)
+                return acc + (t1 - t0) * (s0 * p + (s1 - s0) * (p ** 3 - p ** 4 / 2))
+            acc += (t1 - t0) * (s0 + s1) / 2
+        return acc + keys[-1][1] * (x - keys[-1][0])
+    return offset + A(max(t, start)) - A(start)
+
+
+FOOTAGE_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}
+#fit{position:absolute;left:50%;top:50%;width:1920px;height:1080px}#stage{position:relative;width:1920px;height:1080px;overflow:hidden;background:#0f1114}
+.abs{position:absolute}#cam,#far,#ui{inset:0}</style></head><body><div id="fit"><div id="stage"><div id="far" class="abs" data-pitch-layer="bg"></div>
+<div id="cam" class="abs"><div id="ui" class="abs"></div></div></div></div>
+<script>window.__errors=[];addEventListener("error",(e)=>__errors.push(String(e.message)));
+window.WORDS = {"lines": [{"text": "Then deploy it.", "words": [{"w": "Then", "t0": 1.6, "t1": 1.8}, {"w": "deploy", "t0": 2.0, "t1": 2.4}, {"w": "it.", "t0": 2.4, "t1": 2.6}]}]};</script>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script src="footage/demo/manifest.js"></script><script src="footage.js"></script><script src="ui-stage.js"></script><script>
+const fit = () => document.getElementById("fit").style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`;
+addEventListener("resize", fit); fit();
+const d = Motion.dial("studio-3d");
+Motion.camera("#cam", 0, 4, { push: d.push, pan: d.pan, tilt: d.tilt, planes: [{ sel: "#far", depth: 0.3 }] });
+window.UI = UIStage.mount(document.getElementById("ui"), { from: 0, to: 4, size: 0.6,
+  footage: { src: "footage/demo", speed: [[0, 4], [0.8, 4], [1.4, 1]], align: ["submit", Footage.word("deploy")] },
+  lift: { at: 3.0, dur: 0.6, rect: [0.5, 0.4, 0.3, 0.2] } });
+window.__render = { width: 1920, height: 1080, fps: 30, out: "o.mp4" }; window.__duration = 4;
+window.__ready = Footage.ready().then(() => true);
+window.__seek = (t) => { Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>"""
+
+FOOTAGE_HARNESS = r"""
+const { app, BrowserWindow } = require("electron");
+const { pathToFileURL } = require("node:url");
+app.commandLine.appendSwitch("force-device-scale-factor", "1");
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 960, height: 540, useContentSize: true, show: false, paintWhenInitiallyHidden: true,
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+  const errors = [];
+  win.webContents.on("console-message", (e) => { if (e.level === "error" || /Footage/.test(e.message)) errors.push(e.message); });
+  await win.loadURL(pathToFileURL(process.argv[2]).href);
+  const js = (s) => win.webContents.executeJavaScript(s);
+  await js("window.__ready");
+  const order = [0.5, 1.1, 2.0, 2.9, 3.4, 1.1, 0.5, 3.4, 2.0, 2.9];
+  const first = {}, shots = [], frames = {};
+  for (const t of order) {
+    await js(`window.__seek(${t})`);
+    frames[t] = await js(`UI.footage.frameAt(${t})`);
+    const bm = (await win.webContents.capturePage()).toBitmap();
+    const ref = first[t] ?? (first[t] = bm);
+    let max = 0, n = 0;
+    for (let i = 0; i < bm.length; i++) { const d = Math.abs(bm[i] - ref[i]); if (d) { n++; if (d > max) max = d; } }
+    shots.push([t, max, n / bm.length]);
+  }
+  const times = Object.keys(first), distinct = [];
+  for (let i = 0; i < times.length; i++) for (let j = i + 1; j < times.length; j++) {
+    const a = first[times[i]], b = first[times[j]]; let n = 0;
+    for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) n++;
+    distinct.push(n / a.length);
+  }
+  const info = await js("({ clicks: UI.clicks, offset: UI.footage.offset, cursor: UI.footage.cursor, aspect: UI.footage.aspect, canvas: [UI.footage.canvas.width, UI.footage.canvas.height] })");
+  console.log(JSON.stringify({ shots, distinct, frames, info, errors: errors.concat(await js("window.__errors")) }));
+  app.quit();
+}).catch((e) => { console.log(JSON.stringify({ fatal: e.message })); app.exit(1); });
+"""
+
+
+class V041FootageTests(unittest.TestCase):
+    """blocks/footage.js: speed ramps, crop, alignEvent and word sync, alone and staged in ui-stage.js."""
+
+    def load(self, extra: str) -> str:
+        js = (SK / "blocks" / "footage.js").read_text()
+        return node_eval("const vm=require('vm');const ctx={window:{},console};vm.createContext(ctx);"
+                         f"vm.runInContext({json.dumps(js)},ctx);const F=ctx.window.Footage;" + extra)
+
+    def test_plan_is_pure_math_of_scene_time(self):
+        out = json.loads(self.load("""
+const M = { source: "cdp", width: 1440, height: 900, dpr: 2, fps: 30, duration: 20, audio: null,
+  frames: Array.from({ length: 450 }, (_, i) => ({ file: "f" + i, t: Math.round(i * 44.4) / 1000 })),
+  events: [{ type: "move", t: 2, x: 0.1, y: 0.2, label: null }, { type: "type", t: 3, x: 0.1, y: 0.2, label: null },
+           { type: "click", t: 5, x: 0.5, y: 0.5, label: "submit" }] };
+const keys = [[1, 4], [2, 4], [3, 1]];
+const r = {};
+let p = F.plan(M, { from: 1, speed: 2 });
+r.constant = [0, 1, 3, 30].map(p.clipTime); r.inverse = p.sceneTime(4); r.frame = p.frameAt(1.5);
+p = F.plan(M, { from: 1, speed: keys });
+r.ramp = [1, 1.5, 2, 2.5, 3, 4].map(p.clipTime); r.back = [0.5, 10, 20].map((c) => p.sceneTime(c));
+r.monotonic = Array.from({ length: 300 }, (_, i) => p.clipTime(1 + i / 100)).every((v, i, a) => !i || v >= a[i - 1]);
+p = F.plan(M, { from: 1, speed: keys, align: ["submit", F.word("deploy", 0, { lines: [{ words: [{ w: "Now", t0: 3.2 }, { w: "Deploy,", t0: 4.5 }] }] })] });
+r.aligned = { offset: p.offset, at: p.clipTime(4.5), clicks: p.clicks, cursor: p.cursor, events: p.events.map((e) => e.type) };
+p = F.plan(M, { from: 0, crop: [[0, [0, 0, 1]], [2, [0.6, 0.6, 0.5]]] });
+r.crop = [0, 1, 9].map(p.cropAt); r.aspect = p.aspect;
+r.cropCursor = p.cursor;
+p = F.plan({ ...M, width: 1080, height: 1920 }, { crop: [0.1, 0.1, 0.8, 0.45] });
+r.tall = [p.aspect, p.cropAt(0)];
+r.errors = [];
+for (const f of [() => F.plan(M, { speed: 0 }), () => F.plan(M).alignEvent("nope", 1), () => F.plan(M, { from: 2 }).alignEvent("submit", 1),
+                 () => F.plan({ frames: [] }), () => F.word("absent", 0, { lines: [] })]) { try { f(); r.errors.push(null); } catch (e) { r.errors.push(e.message); } }
+console.log(JSON.stringify(r));"""))
+        self.assertEqual(out["constant"], [0, 0, 4, 20])  # held before `from`, clamped to the source's length
+        self.assertAlmostEqual(out["inverse"], 3, places=5)
+        self.assertEqual(out["frame"], 22)  # source 1.0 s: the last frame captured at or before it (t = 0.9768)
+        keys = [[1, 4], [2, 4], [3, 1]]
+        for t, got in zip([1, 1.5, 2, 2.5, 3, 4], out["ramp"]):
+            self.assertAlmostEqual(got, min(20, ramp_source_time(t, keys, 0, 1)), places=6, msg=t)
+        self.assertEqual(out["ramp"][2], 4)  # 1 s at 4x
+        self.assertAlmostEqual(out["ramp"][4], 6.5, places=6)  # eased from 4x to 1x: the mean, 2.5x, for 1 s
+        self.assertTrue(out["monotonic"])
+        for c, t in zip([0.5, 10, 20], out["back"]):
+            self.assertAlmostEqual(min(20, ramp_source_time(t, keys, 0, 1)), c, places=4)
+        a = out["aligned"]
+        self.assertAlmostEqual(a["at"], 5, places=6)  # the recorded click shows exactly on the word
+        self.assertAlmostEqual(a["clicks"][0], 4.5, places=5)
+        self.assertAlmostEqual(a["offset"], 5 - ramp_source_time(4.5, keys, 0, 1), places=6)
+        self.assertEqual([c[3] for c in a["cursor"]], [False, True])  # move and click only, typed text is not a pointer
+        self.assertEqual(a["events"], ["move", "type", "click"])
+        self.assertEqual(out["crop"][0], [0, 0, 1, 1])
+        self.assertEqual([round(v, 6) for v in out["crop"][1]], [0.25, 0.25, 0.75, 0.75])  # eased halfway (0.3), kept inside
+        self.assertEqual(out["crop"][2], [0.5, 0.5, 0.5, 0.5])  # clamped inside the source
+        self.assertAlmostEqual(out["aspect"], 1.6)
+        self.assertEqual([round(v, 6) for v in out["cropCursor"][0][:2]], [-0.8, -0.6])  # outside the zoomed region
+        self.assertAlmostEqual(out["tall"][0], (0.8 * 1080) / (0.45 * 1920))
+        self.assertEqual(out["errors"][0], "Footage: every speed must be above 0")
+        self.assertIn("labels: submit", out["errors"][1])
+        self.assertIn("before the footage starts", out["errors"][2])
+        self.assertIn("manifest with frames", out["errors"][3])
+        self.assertIn('"absent"', out["errors"][4])
+
+    def page(self) -> Path:
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "footage", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        # An ingested clip with a recording's pointer events: what a native or game capture plus a hand-labelled click looks like.
+        src = tagged_clip(tmp / "game.mp4", "", 6, src="testsrc2=s=1280x800:r=30:d=6")
+        r = run_script("clips.py", "ingest", src, "--out", tmp / "footage" / "demo", "--width", "960")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        m = json.loads((tmp / "footage" / "demo" / "manifest.json").read_text())
+        m["events"] = [{"type": "move", "t": 0.3, "x": 0.3, "y": 0.3, "selector": None, "label": None},
+                       {"type": "click", "t": 4.0, "x": 0.62, "y": 0.45, "selector": None, "label": "submit"}]
+        (tmp / "footage" / "demo" / "manifest.js").write_text(f'(window.PITCH_FOOTAGE = window.PITCH_FOOTAGE || {{}})["demo"] = {json.dumps(m)};\n')
+        (tmp / "p.html").write_text(FOOTAGE_PAGE)
+        self.e = e
+        return tmp
+
+    def test_staged_footage_seeks_frame_exact(self):
+        tmp = self.page()
+        (tmp / "h.cjs").write_text(FOOTAGE_HARNESS)
+        r = subprocess.run([self.e, str(tmp / "h.cjs"), str(tmp / "p.html")], capture_output=True, text=True, timeout=180)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", out, out)
+        self.assertEqual(out["errors"], [])
+        for t, mx, share in out["shots"]:  # same time, same picture, whatever was seeked before
+            self.assertLessEqual(mx, 2, (t, mx, share))
+            self.assertLess(share, 0.001, (t, mx, share))
+        self.assertGreater(min(out["distinct"]), 0.01)
+        keys = [[0, 4], [0.8, 4], [1.4, 1]]
+        offset = 4.0 - ramp_source_time(2.0, keys, 0)  # the click (source 4.0 s) lands on "deploy" (2.0 s)
+        self.assertAlmostEqual(out["info"]["offset"], offset, places=6)
+        self.assertEqual(len(out["info"]["clicks"]), 1)
+        self.assertAlmostEqual(out["info"]["clicks"][0], 2.0, places=5)
+        ts = [f["t"] for f in json.loads((tmp / "footage" / "demo" / "manifest.json").read_text())["frames"]]
+        for t, i in out["frames"].items():
+            c = min(6, max(0, ramp_source_time(float(t), keys, offset)))
+            self.assertEqual(i, max(k for k, ft in enumerate(ts) if ft <= c + 1e-6), t)
+        self.assertGreater(len(set(out["frames"].values())), 3)
+        self.assertEqual(out["info"]["canvas"], [960, 600])  # the ingested frames at their own size
+        self.assertAlmostEqual(out["info"]["aspect"], 1.6)
+        self.assertEqual([round(v, 4) for v in out["info"]["cursor"][-1][:2]] + [out["info"]["cursor"][-1][3]], [0.62, 0.45, True])
+
+    def test_staged_footage_passes_the_audit_in_a_camera_world(self):
+        tmp = self.page()
+        r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(tmp / "p.html"), str(tmp / "st"), "0.5", "1.5", "2.4", "3.4", "--audit", "--json"],
+                           capture_output=True, text=True, timeout=180)
+        report = json.loads(r.stdout.strip().splitlines()[-1])
+        issues = [(f["t"], i["code"], i["detail"][:70]) for f in report["frames"] for i in f["issues"] if i["blocking"]]
+        self.assertEqual(issues, [])
+        self.assertEqual(report["blocking"], 0)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+
+
+class V041DocsTests(unittest.TestCase):
+    def test_docs_cover_recording_and_clips(self):
+        capture, plan, build = ((SK / "steps" / f"{n}.md").read_text() for n in ("capture", "plan", "build"))
+        for doc in (capture, plan):
+            self.assertIn("demo-output/rec/", doc)
+        for term in ("record.cjs", "clips.py", "--cdp-url", "Unreal", "--audio keep", "manifest.json"):
+            self.assertIn(term, capture, term)
+        for term in ("Footage.mount", "footage.js", "alignEvent", "--clip-audio"):
+            self.assertIn(term, build, term)
+        readme = (ROOT / "README.md").read_text()
+        callout = next(l for l in readme.splitlines() if l.startswith("> **v0."))
+        self.assertNotIn("v0.3.3", callout)
+        for term in ("--track", "--preview", "Whisper", "J/L-cuts", "record.cjs", "clips.py"):
+            self.assertIn(term, callout, term)
+        for script in ("record.cjs", "clips.py"):
+            self.assertIn(f"$SK/scripts/{script}", readme)
 
 
 if __name__ == "__main__":

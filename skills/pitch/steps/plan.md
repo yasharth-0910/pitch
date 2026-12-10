@@ -21,7 +21,7 @@ The project's brand and the honesty rules still win over every row. When the use
 
 ## One stop before building
 
-Probe quietly first (the pre-flight in `SKILL.md`). Interrupt before planning only if something needs the user's hands: the runtime install, or a voice they asked for that has no setup. Otherwise ask once: angle and hook, format, duration and voice all go in the one plan card below. No chain of separate questions.
+Probe quietly first (the pre-flight in `SKILL.md`), and list `demo-output/rec/`: every `.mp4` / `.mov` there is the user's own footage, to probe with `clips.py` and name in the `Proof` row (`steps/capture.md`). Interrupt before planning only if something needs the user's hands: the runtime install, or a voice they asked for that has no setup. Otherwise ask once: angle and hook, format, duration and voice all go in the one plan card below. No chain of separate questions.
 
 If the current folder has no project or git root, ask once for the project path instead of searching around for it.
 
@@ -45,7 +45,7 @@ Taste    fragmented-dark · studio-3d · ink to paper at the reveal · signature
 Look     terminal-noir · accent #39ff88 (from tailwind.config.js) · logo public/logo.svg
 Sound    noir-minimal 108 BPM D minor (--archetype fragmented-dark) seed 12 · sfx on the scans
 Voice    Gemini Algenib "low, dry, quick" (ready)
-Proof    1) `tool convert sample.md` output  2) the diff it writes  3) README benchmark, with its caveat
+Proof    1) `tool convert sample.md` output  2) the diff it writes  3) README benchmark, with its caveat  (or: rec/gameplay.mov 12-20 s via clips.py, a record.cjs run of the login)
 Say      go · faster · calmer · music only · elevenlabs · max effort · use ./ref.mp4 · other look
 ```
 

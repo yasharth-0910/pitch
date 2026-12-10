@@ -96,7 +96,7 @@ window.__duration = tl.duration();
 const bgs = [...document.querySelectorAll("[style*='background-image']")].map((d) =>
   Object.assign(new Image(), { src: getComputedStyle(d).backgroundImage.slice(5, -2) }));
 window.__ready = Promise.all([...document.images, ...bgs].map((i) => i.decode().catch(() => {}))
-  .concat([...document.fonts].map((f) => f.load().catch(() => {})), window.Clip ? Clip.ready() : true)) // every @font-face, used yet or not
+  .concat([...document.fonts].map((f) => f.load().catch(() => {})), window.Clip ? Clip.ready() : true, window.Footage ? Footage.ready() : true)) // every @font-face, used yet or not
   .then(() => document.fonts.ready).then(() => true);
 window.__seek = (t) => { tl.seek(t, false); if (window.Motion) Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
 const at = new URLSearchParams(location.search).get("t");

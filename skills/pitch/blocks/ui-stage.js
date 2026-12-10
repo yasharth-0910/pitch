@@ -12,6 +12,9 @@
 //     lift: { at: b(10), dur: 0.8, rect: [0.55, 0.36, 0.3, 0.12] },  // x, y, w, h of the element (fractions of the screen)
 //     theme: { shadow: "rgba(0,0,0,.55)", vignette: "rgba(0,0,0,.55)", light: "rgba(255,255,255,.10)", cursor: "#fff", ripple: "#fff", radius: 14 } });
 //   frames: ["f/001.png", ...] with fps instead of src plays a captured flow (frame i shows from from + i / fps).
+//   footage: { src: "footage/login", speed, crop, align, offset } instead of src plays a record.cjs or clips.py recording
+//   through blocks/footage.js (load footage.js and the recording's manifest.js first): frame-exact, with its speed ramps,
+//   focal crop and alignEvent; leave aspect and cursor out to take the recording's own (its pointer path and clicks).
 //   ui.clicks: the click times, for sfx("tactile-click", t). ui.liftEnd: when the lifted element fills the frame: cut
 //   there to the next scene that starts on the same element (the match cut).
 (function () {
@@ -22,15 +25,19 @@
   const mark = (el) => { Object.assign(el.dataset, { pitchOverlap: "ok", pitchOverlay: "ok" }); return el; };
 
   window.UIStage = {
-    mount(el, { src, frames, fps = 30, from = 0, to = from + 6, size = 0.72, aspect = 16 / 10, tilt = [8, -14], tiltTo = [2, -4], push = 1.045,
-      perspective = 1200, cursor = [], scroll = [], lift = null, fill = 0.8, theme = {} } = {}) {
+    mount(el, { src, frames, footage, fps = 30, from = 0, to = from + 6, size = 0.72, aspect, tilt = [8, -14], tiltTo = [2, -4], push = 1.045,
+      perspective = 1200, cursor, scroll = [], lift = null, fill = 0.8, theme = {} } = {}) {
       const th = { shadow: "rgba(0,0,0,.55)", vignette: "rgba(0,0,0,.55)", light: "rgba(255,255,255,.10)", cursor: "#fff", ripple: "#fff", radius: 14, ...theme };
-      const shots = frames && frames.length ? frames : [src];
+      if (footage && !window.Footage) throw new Error("UIStage: load footage.js before ui-stage.js to stage footage");
+      const shots = footage ? [] : frames && frames.length ? frames : [src];
       Object.assign(el.style, { overflow: "hidden", perspective: `${perspective}px` });
+      const page = div({ left: "0", top: "0", width: "100%" });
+      const film = footage ? Footage.mount(page, { from, ...footage, auto: false }) : null;
+      aspect = aspect ?? (film ? film.aspect : 16 / 10);
+      cursor = cursor ?? (film ? film.cursor : []);
       const W = el.offsetWidth * size, H = W / aspect;
       const rig = div({ left: "50%", top: "50%", width: `${W}px`, height: `${H}px`, transformStyle: "preserve-3d" });
       const screen = div({ inset: "0", overflow: "hidden", borderRadius: `${th.radius}px`, boxShadow: `0 ${H * 0.08}px ${H * 0.16}px -${H * 0.04}px ${th.shadow}`, background: "#000" });
-      const page = div({ left: "0", top: "0", width: "100%" });
       const imgs = shots.map((s, i) => {
         const img = new Image();
         img.src = s; img.alt = ""; img.decoding = "sync";
@@ -44,7 +51,15 @@
       arrow.innerHTML = `<svg width="22" height="28" viewBox="0 0 24 30" style="display:block;overflow:visible"><path d="M2 2 L2 24 L8 18.5 L12.5 28 L16.5 26.2 L12 17 L20 17 Z" fill="${th.cursor}" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>`;
       const ripple = mark(div({ left: "0", top: "0", width: "0", height: "0", borderRadius: "50%", border: `3px solid ${th.ripple}`, boxShadow: "0 0 0 2px rgba(0,0,0,.45)", opacity: "0", zIndex: "4" }));
       screen.append(page, light, dim, ripple, arrow);
-      const crop = lift ? mark(div({ borderRadius: `${th.radius * 0.6}px`, backgroundRepeat: "no-repeat", opacity: "0", boxShadow: `0 0 0 0 ${th.shadow}` })) : null;
+      const crop = lift ? mark(div({ borderRadius: `${th.radius * 0.6}px`, backgroundRepeat: "no-repeat", opacity: "0", boxShadow: `0 0 0 0 ${th.shadow}`, overflow: "hidden" })) : null;
+      // footage lifts a copy of its own canvas: the same pixels as the screen under it, frame for frame
+      const liftCv = crop && film ? document.createElement("canvas") : null;
+      if (liftCv) {
+        const k = film.canvas.width / W;
+        Object.assign(liftCv, { width: Math.max(1, Math.round(lift.rect[2] * W * k)), height: Math.max(1, Math.round(lift.rect[3] * H * k)) });
+        Object.assign(liftCv.style, { display: "block", width: "100%", height: "100%" });
+        crop.append(liftCv);
+      }
       rig.append(screen);
       if (crop) rig.append(crop);
       const vignette = div({ inset: "0", pointerEvents: "none", background: `radial-gradient(ellipse at 50% 45%, transparent 45%, ${th.vignette} 100%)` });
@@ -81,7 +96,8 @@
           Object.assign(vignette.style, { inset: "-25%", background: `radial-gradient(ellipse at 50% 46.67%, transparent 30%, ${th.vignette} 66.7%)` });
         }
         const fi = Math.max(0, Math.min(shots.length - 1, Math.floor((t - from) * fps + 1e-6)));
-        imgs.forEach((img, i) => { img.style.visibility = i === fi ? "visible" : "hidden"; });
+        if (film) film.seek(t);
+        else imgs.forEach((img, i) => { img.style.visibility = i === fi ? "visible" : "hidden"; });
         const extra = Math.max(0, page.offsetHeight - H), sy = scrollAt(t) * extra;
         page.style.transform = `translateY(${(-sy).toFixed(2)}px)`;
         // the camera: a continuous push, the tilt easing toward tiltTo, the light following the tilt
@@ -98,10 +114,14 @@
           s = s + (S - s) * q;
           x = -cx * s * q; y = -cy * s * q;
           Object.assign(crop.style, { left: `${lx * W}px`, top: `${ly * H}px`, width: `${lw * W}px`, height: `${lh * H}px`,
-            backgroundImage: `url("${shots[fi]}")`, backgroundSize: `${W}px auto`, backgroundPosition: `${-lx * W}px ${-(ly * H + sy)}px`,
+            backgroundImage: film ? "none" : `url("${shots[fi]}")`, backgroundSize: `${W}px auto`, backgroundPosition: `${-lx * W}px ${-(ly * H + sy)}px`,
             opacity: t >= lift.at ? "1" : "0", transform: `translateZ(${(60 * q).toFixed(2)}px)`,
             boxShadow: `0 ${(24 * q).toFixed(1)}px ${(48 * q).toFixed(1)}px -8px ${th.shadow}` });
           dim.style.opacity = (0.55 * q).toFixed(3);
+          if (liftCv && t >= lift.at) {
+            const k = film.canvas.width / W;
+            liftCv.getContext("2d").drawImage(film.canvas, lx * W * k, (ly * H + sy) * k, lw * W * k, lh * H * k, 0, 0, liftCv.width, liftCv.height);
+          }
         }
         rig.style.transform = `translate(-50%, -50%) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${s.toFixed(5)}) rotateX(${rx.toFixed(3)}deg) rotateY(${ry.toFixed(3)}deg)`;
         // the cursor and its click ripple
@@ -121,7 +141,7 @@
       };
       render(from);
       if (window.Motion) Motion.every(render);
-      return { render, el: rig, screen, clicks, liftEnd };
+      return { render, el: rig, screen, clicks, liftEnd, footage: film };
     },
   };
 })();

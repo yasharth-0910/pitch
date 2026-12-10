@@ -44,7 +44,7 @@ uv run --no-project --with numpy python $SK/scripts/compose.py --genre house --s
 
 **`noir-minimal` vs `cinematic-pulse`:** `noir-minimal` is dry and close (wood, rims, clicks, sub swells, almost no reverb on the drums) and never builds; `cinematic-pulse` is wide and driving (a 16th sub ostinato, toms, a string bed) and builds tension every 4 bars into a low impact.
 
-**Every lead stays under 1.5 kHz** (the ringing guard: no narrow 1.5 to 6 kHz tone may hold over the edit), so no genre has a bell, a chime or a piercing pluck on top.
+**Every lead's body stays under 1.5 kHz** (the ringing guard: no narrow 1.5 to 6 kHz tone may hold over the edit), so no genre has a bell, a chime or a piercing pluck on top. `editorial`, `ambient-pulse`, `calm` and `jazz-hop` let each note's attack through up to 4 kHz and let it die away within 50 to 80 ms, like a real key: clear and open, never ringing.
 
 **`editorial` vs `breakbeat` vs `ambient-pulse`:** pick `editorial` when the look is paper, ink, grids and real data (`swiss-editorial`, research, infra, compilers, anything that should feel considered rather than hyped), and under a calm voice-over that still needs a pulse. It has no riser, no drop hit and almost nothing above 3 kHz, so it never sounds bouncy. Pick `breakbeat` when the edit is `bold` or louder and the cuts hit hard. Pick `ambient-pulse` when the mood is airy and floating (soft keys, wide pads) rather than grounded.
 

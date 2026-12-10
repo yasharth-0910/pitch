@@ -64,6 +64,18 @@ ARCHETYPES = {
     "editorial-broadsheet": ["editorial"],
     "lab-notebook": ["ambient-pulse", "editorial"],
 }
+# Lead tone per genre: (top Hz, tau s). The body of every lead stays under 1.5 kHz (the 1.5 to 6 kHz ringing guard);
+# a listed genre lets its attack through up to `top`, and that brightness dies away with time constant tau, the way
+# a real key's upper partials do. Clear and open, but no narrow peak holds long enough to ring.
+LEAD_TONE: dict[str, tuple[float, float]] = {  # each checked over 8 variants x 5 seeds: worst ringing in the comment
+    "editorial": (4000, 0.08),      # 0.077
+    "ambient-pulse": (4000, 0.08),  # 0.061
+    "calm": (4000, 0.08),           # 0.038
+    "jazz-hop": (4000, 0.05),       # 0.034
+}  # lofi and cinematic already sit near 0.09 with the plain 1.5 kHz filter; synthwave's saw lead gains nothing
+# minimal-tech's one-note blip: (octave, filter top Hz); the filter opens over each 4 bars to the top
+BLIP = (3, 3600)
+MT_SUB = 0.38  # minimal-tech's rolling sub level (0.5 buried the top end under loudness normalization)
 KEYS = ["A", "D", "E", "F", "C", "G", "B", "F#", "Bb", "Eb"]
 # 16-step drum grooves, three per kind (k kick, s snare or clap, h hat with o = open and r = a triplet roll, r rim)
 DRUMS = {
@@ -150,6 +162,14 @@ def fftconv(x: np.ndarray, h: np.ndarray) -> np.ndarray:
     y = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(h, size), size)
     off = (len(h) - 1) // 2
     return y[off: off + len(x)]
+
+
+def lead_tone(sig: np.ndarray, genre: str) -> np.ndarray:
+    lo = fir(sig, 1500)
+    if genre not in LEAD_TONE:
+        return lo
+    top, tau = LEAD_TONE[genre]
+    return lo + (fir(sig, top) - lo) * np.exp(-np.arange(len(sig)) / SR / tau)
 
 
 def env(n: int, a: float, d: float, s: float, r: float) -> np.ndarray:
@@ -470,7 +490,7 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
             elif genre == "uk-garage":
                 mix.add(t, bass(rng, f, min(gap * 0.9, beat * 0.9), "sine", 300), 0.42, duck=True)
             elif genre == "minimal-tech":  # a rolling 16th sub that skips the kick
-                mix.add(t, bass(rng, f, min(gap * 0.85, beat * 0.22), "sine", 220), 0.5, duck=True)
+                mix.add(t, bass(rng, f, min(gap * 0.85, beat * 0.22), "sine", 220), MT_SUB, duck=True)
             elif genre == "noir-minimal":  # warm sub swells, no attack
                 mix.add(t, swell(rng, f, min(gap, bar) * 0.98), 0.42)
             elif genre == "cinematic-pulse":  # a tight analog ostinato: short low-passed saws, the octave on the accents
@@ -668,8 +688,8 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
         if genre == "minimal-tech" and full:  # one muted note on a fixed rhythm, its filter opening over 4 bars
             for i, ch in enumerate(["x..x..x...x..x..", "x..x...x..x.x...", "..x..x..x..x..x."][V["groove"]]):
                 if ch == "x":
-                    cut = 700 + 500 * ((b - drop_bar) % 4) / 3
-                    sig = {"keys": keys, "pluck": lambda r, f, ln: pluck(r, f, ln, 1.2)}[V["lead"]](rng, hz(deg(0, 2)), beat * 0.3)
+                    cut = BLIP[1] * (0.58 + 0.42 * ((b - drop_bar) % 4) / 3)
+                    sig = {"keys": keys, "pluck": lambda r, f, ln: pluck(r, f, ln, 1.2)}[V["lead"]](rng, hz(deg(0, BLIP[0])), beat * 0.3)
                     mix.add(step(t0, i), fir(sig, cut), 0.13, pan=0.2, send=0.3)
         if genre == "noir-minimal" and full and (b - drop_bar) % 4 == 0:  # a single low note opens each phrase
             sig = keys(rng, hz(chord_notes[0]), bar * 0.9) if V["lead"] == "keys" else warm(rng, hz(chord_notes[0]), bar * 0.9, 900)
@@ -696,7 +716,7 @@ def compose(genre: str, seconds: float, drop_at: float | None, bpm: float | None
                        "warm": lambda: warm(rng, hz(m), ln * 1.2), "cowbell": lambda: cowbell(rng, hz(m), ln),
                        "lead": lambda: fir(osc(hz(m), int(ln * SR), "saw", rng), 2400) * env(int(ln * SR), 0.01, 0.2, 0.6, 0.1)}[inst]()
                 if inst != "cowbell":  # every lead stays under 1.5 kHz: nothing rings over the edit (the ringing guard)
-                    sig = fir(sig, 1500)
+                    sig = lead_tone(sig, genre)
                 mix.add(t0 + st * beat + (swing if st % 1 else 0), sig, 0.2 if inst == "warm" else 0.12 if inst == "cowbell" else 0.16,
                         pan=0.15, send=0.25 if inst == "warm" else 0.35)
 

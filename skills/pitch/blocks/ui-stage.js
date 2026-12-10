@@ -38,8 +38,8 @@
         page.append(img);
         return img;
       });
-      const light = div({ inset: "0", pointerEvents: "none" });
-      const dim = div({ inset: "0", background: "#000", opacity: "0", pointerEvents: "none" });
+      const light = mark(div({ inset: "0", pointerEvents: "none" }));
+      const dim = mark(div({ inset: "0", background: "#000", opacity: "0", pointerEvents: "none" }));
       const arrow = mark(div({ left: "0", top: "0", width: "22px", height: "28px", opacity: "0", zIndex: "5", transformOrigin: "2px 2px" }));
       arrow.innerHTML = `<svg width="22" height="28" viewBox="0 0 24 30" style="display:block;overflow:visible"><path d="M2 2 L2 24 L8 18.5 L12.5 28 L16.5 26.2 L12 17 L20 17 Z" fill="${th.cursor}" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>`;
       const ripple = mark(div({ left: "0", top: "0", width: "0", height: "0", borderRadius: "50%", border: `3px solid ${th.ripple}`, boxShadow: "0 0 0 2px rgba(0,0,0,.45)", opacity: "0", zIndex: "4" }));
@@ -48,7 +48,8 @@
       rig.append(screen);
       if (crop) rig.append(crop);
       const vignette = div({ inset: "0", pointerEvents: "none", background: `radial-gradient(ellipse at 50% 45%, transparent 45%, ${th.vignette} 100%)` });
-      vignette.dataset.pitchLayer = "bg";
+      Object.assign(vignette.dataset, { pitchLayer: "bg", pitchBleed: "true" });
+      let inCam = false;
       el.append(rig, vignette);
 
       const clicks = cursor.filter((p) => p[3]).map((p) => p[2]);
@@ -74,6 +75,11 @@
       };
 
       const render = (t) => {
+        // Inside a Motion.camera world the tilt would show the vignette's edge: overscan it, same darkness at the frame edge
+        if (!inCam && (inCam = (() => { for (let n = el; n; n = n.parentElement) if (n._camMain) return true; return false; })())) {
+          el.style.overflow = "visible";
+          Object.assign(vignette.style, { inset: "-25%", background: `radial-gradient(ellipse at 50% 46.67%, transparent 30%, ${th.vignette} 66.7%)` });
+        }
         const fi = Math.max(0, Math.min(shots.length - 1, Math.floor((t - from) * fps + 1e-6)));
         imgs.forEach((img, i) => { img.style.visibility = i === fi ? "visible" : "hidden"; });
         const extra = Math.max(0, page.offsetHeight - H), sy = scrollAt(t) * extra;

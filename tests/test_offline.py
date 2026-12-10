@@ -2878,6 +2878,39 @@ class V040StudioMotionTests(unittest.TestCase):
         self.assertGreater(min(out["distinct"]), 0.01)
         self.assertEqual(out["keys"], [2.0, 5.0])  # ui.clicks, then ui.liftEnd
 
+    def test_camera_and_ui_stage_pass_the_audit(self):
+        # A studio-3d camera pushing and tilting a full-frame ui-stage world, audited in the half-size window: the push
+        # is not a lost #fit (NOT FITTED), ui-stage's light and dim layers are not hand-drawn boxes (FLOATING OVERLAY)
+        # and its vignette is decoration that overscans the tilt (EDGE CLIPPED).
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=800x540:d=1", "-frames:v", "1", str(tmp / "app.png")], check=True)
+        (tmp / "p.html").write_text("""<!doctype html><html><head><style>html,body{margin:0;background:#000;overflow:hidden}
+#fit{position:absolute;left:50%;top:50%;width:1920px;height:1080px}#stage{position:relative;width:1920px;height:1080px;overflow:hidden;background:#0f1114}
+.abs{position:absolute}#cam,#far,#ui{inset:0}</style></head><body><div id="fit"><div id="stage"><div id="far" class="abs" data-pitch-layer="bg"></div>
+<div id="cam" class="abs"><div id="ui" class="abs"></div></div></div></div>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script src="ui-stage.js"></script><script>
+const fit = () => document.getElementById("fit").style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`;
+addEventListener("resize", fit); fit();
+const d = Motion.dial("studio-3d");
+Motion.camera("#cam", 0, 3, { push: d.push, pan: d.pan, tilt: d.tilt, planes: [{ sel: "#far", depth: 0.3 }] });
+UIStage.mount(document.getElementById("ui"), { src: "app.png", from: 0, to: 3, size: 0.6, aspect: 800 / 540,
+  cursor: [[0.3, 0.35, 0.8], [0.58, 0.42, 1.6, true]], lift: { at: 2.0, dur: 0.6, rect: [0.5, 0.4, 0.3, 0.2] } });
+window.__render = { width: 1920, height: 1080, fps: 30, out: "o.mp4" }; window.__duration = 3;
+window.__ready = Promise.all([...document.images].map((i) => i.decode().catch(() => {}))).then(() => true);
+window.__seek = (t) => { Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>""")
+        r = subprocess.run([e, str(SCRIPTS / "stills.cjs"), str(tmp / "p.html"), str(tmp / "st"), "0.5", "1.2", "2.3", "--audit", "--json"],
+                           capture_output=True, text=True, timeout=180)
+        report = json.loads(r.stdout.strip().splitlines()[-1])
+        codes = {(f["t"], i["code"], i["detail"][:60]) for f in report["frames"] for i in f["issues"]}
+        self.assertFalse({c for c in codes if c[1] in ("NOT FITTED", "FLOATING OVERLAY", "EDGE CLIPPED")}, codes)
+
     def test_studio_frames_hold_the_moves(self):
         # Spot-check the picture itself: before the scan nothing of the title shows, mid-lift the screen is dimmed
         # and the lifted crop is on top, the stamp is hidden until its time.
@@ -3012,18 +3045,31 @@ print(max(worst.values()))
         self.assertLess(float(out.strip().splitlines()[-1]), 0.9)
 
     def test_minimal_tech_and_kinetic_no_longer_share_a_groove(self):
-        # They both sat on a D-minor four-on-the-floor house groove with chord stabs. Now minimal-tech has no chord
-        # pad and no claps: its 300 Hz to 2 kHz band (where claps and stabs live) is far quieter than kinetic's.
+        # They both sat on a D-minor four-on-the-floor house groove with chord stabs. Now minimal-tech never plays a
+        # chord pad, a chord stab or a clap (counted directly), and its 300 Hz to 2 kHz band, where claps and stabs
+        # live, stays well under kinetic's (its one-note blip sits there too, so not silent).
         uv_probe(self, """
 import numpy as np, compose as c
+calls = {}
+for name in ("pad", "clap", "warm"):
+    real = getattr(c, name)
+    def spy(*a, _real=real, _name=name, **k):
+        calls[_name] = calls.get(_name, 0) + 1
+        return _real(*a, **k)
+    setattr(c, name, spy)
 for seed in (1, 5):
+    for v in (0, 1, 2):
+        calls.clear(); c.compose("minimal-tech", 12, 3, None, "D", True, seed, variant=v)
+        assert not calls.get("pad") and not calls.get("clap") and not calls.get("warm"), ("minimal-tech", seed, v, calls)
+        calls.clear(); c.compose("kinetic", 12, 3, None, "D", True, seed, variant=v)
+        assert calls.get("pad") and calls.get("clap") and calls.get("warm"), ("kinetic", seed, v, calls)
     def mid(g):
         a, cues = c.compose(g, 12, 3, None, "D", True, seed)
         x = a.mean(1)[int(cues["drop"] * c.SR):]
         S = np.abs(np.fft.rfft(x)) ** 2; F = np.fft.rfftfreq(len(x), 1 / c.SR)
         return S[(F > 300) & (F < 2000)].sum() / S.sum()
     mt, k = mid("minimal-tech"), mid("kinetic")
-    assert mt < 0.6 * k, (seed, mt, k)
+    assert mt < 0.75 * k, (seed, mt, k)
 """)
 
     def test_every_genre_passes_the_ringing_guard(self):

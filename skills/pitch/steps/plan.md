@@ -88,7 +88,7 @@ If there is a reference (`$WORK/ref/ref-style.json`), pace from it: use its aver
 ## Add to `plan.md`, per video
 
 - **Scenes:** times and what's on screen. Cuts sit on the music's beats.
-- **The hook** (first 2 seconds): the viewer's problem, or the product's most surprising true detail. Use a hook type the history (the path `python3 $SK/scripts/setup.py --history` prints) hasn't used.
+- **The hook** (first 2 seconds, never later than 2.5 s): the viewer's problem, or the product's most surprising true detail. Use a hook type the history (the path `python3 $SK/scripts/setup.py --history` prints) hasn't used.
 - **Voice lines,** with start times, or "no voice".
 - **Music:**
   - the user's track, analysed with `beatgrid.py`;
@@ -101,6 +101,8 @@ If there is a reference (`$WORK/ref/ref-style.json`), pace from it: use its aver
 ## Voice scripts
 
 - **Pace:** `short` about 2.5 words a second, at most 60 words; `demo` about 2.3 words a second.
+- **Launch teasers** (a `teaser`, or any voiced launch cut): the hook lands within 2.5 s, the product name within 6 s, and the cut runs 28 to 35 s (about 65 to 80 words voiced) by default. A 42 s or longer walkthrough is a `demo`: make one only when the user asks for it. No slow build-up before the hook, no title card before the first real frame.
+- **Words and text together:** on-screen text that matches a spoken word (the name, a number, the key line) finishes revealing on that word or slightly before it, never after (`recipes/motion.md`, "Reveals land with the word").
 - **Timing:** start times at this point are a rough order, not the cut. Edit like film, not like slides: a line may run over several quick cuts (an L-cut, where the voice carries on over the next shots, or a J-cut, where it starts under the shot before), and a scene may have no line at all (a 2 to 4 s motion showcase). Mark both, so `mix.py` checks what you meant:
   - a line over several scenes: `"scene_span": ["proof-a", "proof-c"]` (or `"scenes": [...]`); it must start in the first and end in the last;
   - an intended quiet beat: `"visual_hold": true` (or `"hold": true`) on the scene, or `"visual_holds": [[from, to]]` in the script. It doesn't count as dead air.

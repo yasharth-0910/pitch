@@ -63,7 +63,7 @@ The template's `__ready` waits for `Footage.ready()`. Frames are drawn from imag
 
 `stills.cjs --audit` measures real boxes. Keep text, badges, stamps, terminals and cards fully inside the frame, text unclipped inside its box, content spanning at least 18% of the frame, foreground things (text, counters, cards, screenshots, persistent top or bottom bars) clear of each other, and the stage inside the template's `#fit` wrapper. Opt-outs, only where it is really meant:
 - `data-pitch-bleed="true"`: decoration that runs off the frame (a tilted wall, a marquee, a glow shape);
-- `data-pitch-minimal="true"`: a deliberately sparse beat (a punchline, an end card);
+- `data-pitch-minimal="true"`: a deliberately sparse beat (a punchline, an end card) that keeps moving; frozen for over 1.2 s it no longer excuses anything, and it never excuses a split with an empty half;
 - `data-pitch-layer="bg"`: a backdrop, watermark, ambient texture or decorative shape that other things sit on;
 - `data-pitch-overlap="ok"`: something meant to sit on top (a cursor, a caption over footage);
 - `data-pitch-overlay="ok"`: a mark drawn over a screenshot on purpose. Prefer marking the live page at capture (`capture.cjs --highlight / --strike / --underline`) or rebuilding a table in HTML: a line placed over a flat PNG drifts off the pixels it means.

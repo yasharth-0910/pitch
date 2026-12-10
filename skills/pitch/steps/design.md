@@ -62,9 +62,16 @@ These read as AI-made templates. Never ship them, whatever the motion level:
 - flat, unframed screenshots on a black background: frame them (device, browser chrome, a 3D wall, a crop with a rule, a polarity card);
 - uniform pacing, every scene about 2.5 s: vary shot lengths along the archetype's curve;
 - the same layout in two consecutive scenes;
+- flat CSS-rectangle props as the hero (ribbons, vertical divider bars, flat banners), or one flat prop repeated across more than 2 beats;
+- thin-outline whiteboard box-and-arrow architecture diagrams (`[Your computer] | [Outside servers]`);
+- clip-art tilted rubber stamps over tiny faded pages;
+- the product mark or emblem twice on the end card;
+- UI crops that slice text mid-word (`r time)`, half a kanji) or leave a dead blank rectangle beside the panel: crop at the panel, card or window edge, or dim and blur outside the active card (`recipes/archetypes.md`, "Clean crops");
+- frames that are mostly empty backdrop (a lone strip, a lone giant digit, a split with one dead pane): the audit blocks them as VOID and EMPTY HALF;
+- captions with an active-word color that disappears on the surface (burnt orange on near-black ink) or a hard opaque black slab across a split: `captions.js` lifts every word to 4.5:1 and turns an opaque box into a frosted pill (`recipes/captions.md`);
 - the older defaults below (cream + serif + terracotta, near-black + one neon, decorative gradient washes...).
 
-`stills.cjs --audit` checks contrast, emptiness, repeated layouts, purple glow and uniform pacing, plus clipped edges, cut-off text, an undersized hero, overlapping elements, marks floated over screenshots and screenshot frames with a big empty band (`steps/check.md`). Design for it: size the hero to the frame, keep foreground things clear of each other and of persistent bars, crop screenshots to the component, and mark intended bleed, sparse cards and backdrops with the opt-outs in `steps/build.md`.
+`stills.cjs --audit` checks contrast, emptiness, repeated layouts, purple glow and uniform pacing, plus clipped edges, cut-off text, an undersized hero, frames that are mostly void or have a dead half, caption contrast, holds frozen across a beat, overlapping elements, marks floated over screenshots and screenshot frames with a big empty band (`steps/check.md`). Design for it: size the hero to the frame, keep foreground things clear of each other and of persistent bars, crop screenshots to the component, and mark intended bleed, sparse cards and backdrops with the opt-outs in `steps/build.md`.
 
 **Flashes on dark looks:** a colored flash fading over a dark frame passes through muddy browns and olives. `Motion.flash` screens a saturated color on and cuts it on dark surfaces; for your own transitions use the same (a brief screen-blended peak, or a hard cut), never a slow mid-alpha warm wash over ink.
 
@@ -73,6 +80,8 @@ These read as AI-made templates. Never ship them, whatever the motion level:
 - **No spoilers:** a montage or cold open never shows a card, number or screen that a later scene reveals. Tease with something else.
 - **One hero card:** the exact same headline card appears at most once before the end card. A callback changes the words, the crop or the layout.
 - **Readable UI cuts:** a cut that shows a UI screenshot or terminal stays on screen at least 0.6 s, longer if it has text to read. Faster flashes of UI read as noise.
+- **Launch pacing:** a launch teaser hooks within 2.5 s, names the product within 6 s and runs 28 to 35 s by default (`steps/plan.md`). Design the cold open as the strongest real frame, not a slow build.
+- **Text with the voice:** a word on screen finishes its reveal on the spoken word or just before it, never mid-word while it is said.
 
 ## `short` layout floor (1080x1920, hard rules)
 

@@ -1,7 +1,7 @@
 // Run inside the page by stills.cjs --audit after a seek: real bounding boxes, in CSS pixels of the viewport.
-// Returns { minimal, shot, hero, layout, found, advice }. found: blocking [{ code, detail }] for EDGE CLIPPED, TEXT
+// Returns { minimal, shot, hero, layout, captions, found, advice }. found: blocking [{ code, detail }] for EDGE CLIPPED, TEXT
 // OVERFLOW, OVERLAP and FLOATING OVERLAY. advice: DEBUG CHROME and LEGAL TEXT (stills.cjs reports them as advisory).
-// shot: a screenshot (<img>) is on screen, for the pixel DEAD BAND check. hero: { share, centered } of the content's
+// shot: a screenshot (<img>) is on screen, for the pixel DEAD BAND check. hero: { share, centered, solid } of the content's
 // bounding box, for UNDERSIZED HERO (stills.cjs decides, since a centered hero on dark space is a composition).
 // layout: a signature of the painted boxes on a coarse grid, for REPEATED LAYOUT across scenes.
 module.exports = `(() => {
@@ -120,12 +120,13 @@ module.exports = `(() => {
   // A screenshot on screen (for the DEAD BAND check in stills.cjs, which looks at the pixels around it).
   const shot = pics.some((p) => area(p.r) >= W * H * 0.05);
   const minimal = all.some((el) => el.closest('[data-pitch-minimal="true"]'));
-  const hero = { share: 0, centered: false };
+  const hero = { share: 0, centered: false, solid: false };
   if (union.length) {
     const l = Math.max(0, Math.min(...union.map((r) => r.left))), r = Math.min(W, Math.max(...union.map((r) => r.right)));
     const t = Math.max(0, Math.min(...union.map((r) => r.top))), b = Math.min(H, Math.max(...union.map((r) => r.bottom)));
     hero.share = Math.max(0, r - l) * Math.max(0, b - t) / (W * H);
     hero.centered = Math.abs((l + r) / 2 - W / 2) < W * 0.06 && Math.abs((t + b) / 2 - H / 2) < H * 0.06;
+    hero.solid = r - l >= W * 0.2 && b - t >= H * 0.2; // a card or screen with mass, not a lone strip
   }
   // The same arrangement of cards, crops and arrows, whatever they hold: 3 or more painted boxes on a 12x12 grid.
   const q = (v, size) => Math.round((v / size) * 12);
@@ -136,5 +137,13 @@ module.exports = `(() => {
       (/^(IMG|VIDEO|CANVAS|SVG)$/i.test(el.tagName) || s.backgroundImage !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
   }).map((el) => { const r = onFrame(el.getBoundingClientRect()); return [q(r.left, W), q(r.top, H), q(r.right, W), q(r.bottom, H)].join(","); }).sort();
   const layout = boxes.length >= 3 ? boxes.join(" ") : "";
-  return { minimal, shot, hero, layout, found, advice };
+  // Caption words (.cw, from captions.js, an older copy of it included): where each one is and the color it is drawn
+  // in, opacity included, so stills.cjs can measure its contrast against the real pixels behind it.
+  const captions = [...document.querySelectorAll('.cw')].filter(shown).map((el) => {
+    const r = el.getBoundingClientRect(), c = (getComputedStyle(el).color.match(/[\\d.]+/g) || []).map(Number);
+    let op = 1;
+    for (let e = el; e; e = e.parentElement) op *= Number(getComputedStyle(e).opacity);
+    return { word: el.textContent, on: el.classList.contains("on"), rect: [r.left, r.top, r.right, r.bottom], color: [c[0], c[1], c[2], (c[3] ?? 1) * op] };
+  }).filter((c) => c.rect[2] - c.rect[0] > 1 && c.rect[2] > 0 && c.rect[0] < W && c.rect[3] > 0 && c.rect[1] < H);
+  return { minimal, shot, hero, layout, captions, found, advice };
 })()`;

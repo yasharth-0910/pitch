@@ -10,7 +10,7 @@ Pitch ships 38 small sounds in `$SK/assets/sfx/` (about 290 KB in total). All of
 sfx("whoosh-short", b(8) - 0.2);     // name, time in seconds, optional gain (default 0.8)
 ```
 
-`render.cjs` mixes the sounds over the music. They also survive `mix.py`, which treats music plus sound effects as one bed under the voice.
+`render.cjs` mixes the sounds over the music (and softens foley on sparse beds, below). They also survive `mix.py`, which treats music plus sound effects as one bed under the voice.
 
 ## Which sound for which moment
 
@@ -47,6 +47,7 @@ sfx("whoosh-short", b(8) - 0.2);     // name, time in seconds, optional gain (de
   - 0.3 to 0.5 for risers under music.
 
   Repeated small sounds stay quiet.
+- **Sparse beds soften foley.** Set `genre` in the scene's `CONFIG` (the template passes it to `render.cjs`). Over `noir-minimal`, `calm` and `ambient-pulse`, `render.cjs` plays the transient foley (`paper-slide`, `scan-sweep`, the whooshes and swooshes, `tactile-click`) 5 dB quieter than its gain, so transitions feel tactile instead of loud and hissy; dense genres (`kinetic`, `cinematic-pulse` and the rest) keep the full punch. The lists and the amount live in `config.json` (`audio.sparse_genres`, `audio.foley`, `audio.sparse_foley_db`).
 - **How many, per level:**
 
   | Level | Sound effects |

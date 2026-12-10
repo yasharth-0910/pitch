@@ -43,4 +43,8 @@ Captions.mount($("#subs"), WORDS, { style: "karaoke", chunk: 3 });
 
 The design pass styles `#subs`, `.cw`, `.on`, `.past` and `.cap-box`: font, size, colors, the box. In a `short`, keep captions inside the safe zone (13% to 80% of the height).
 
+**Legible on any surface.** Every frame, `captions.js` measures each word, the spoken one too, against what is really under it (its own box, its plate, then the page beneath; hidden layers at opacity 0 don't count) and, under 4.5:1 (WCAG), pushes it in its own hue toward white on a dark surface or black on a light one. A burnt-orange active word on near-black ink becomes a brighter orange instead of disappearing. `stills.cjs --audit` checks the real pixels behind every word and blocks CAPTION CONTRAST. Options: `contrast: 4.5` (0 turns it off).
+
+**Plates.** An opaque caption box (a solid black slab), or opaque boxes behind each word, becomes one frosted pill by default: the same tint at 62% opacity, a 14 px backdrop blur, round corners, padding, and only as wide as the words, so it sits in the lower safe zone without cutting across a split's divider. `plate: "frost"` always frosts, `plate: "keep"` leaves the design's box as it is.
+
 Burned-in captions and the `.srt` file come from the same script, so they always agree. Captions are still checked in stills like everything else.

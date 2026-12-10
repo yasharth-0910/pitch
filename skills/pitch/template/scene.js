@@ -9,6 +9,7 @@ const CONFIG = {
   out: "../../short.mp4",                       // pitch sets the absolute path in demo-output/ (steps/build.md)
   music: "music.m4a", audioFrom: 0,             // beatgrid.py --drop-at gives audioFrom; null music = silent
   bpm: 120,                                     // from beatgrid.py (or your synth); every cut sits on b(n)
+  genre: null,                                  // the music's genre (compose.py); sparse beds soften foley sfx 5 dB
   poster: 9.5,                                  // a settled, strongest frame; becomes frame 0 and the .jpg
 };
 const BEAT = 60 / CONFIG.bpm;
@@ -91,7 +92,7 @@ tl.to("#end", { opacity: 1, duration: 0.6 }, b(16))
 
 // Contract for render.cjs / stills.cjs. Waits for images (including CSS backgrounds) and fonts.
 window.__render = { width: CONFIG.width, height: CONFIG.height, fps: CONFIG.fps, out: CONFIG.out,
-  music: CONFIG.music, audioFrom: CONFIG.audioFrom, poster: CONFIG.poster, sfx: SFX };
+  music: CONFIG.music, audioFrom: CONFIG.audioFrom, poster: CONFIG.poster, sfx: SFX, genre: CONFIG.genre };
 window.__duration = tl.duration();
 const bgs = [...document.querySelectorAll("[style*='background-image']")].map((d) =>
   Object.assign(new Image(), { src: getComputedStyle(d).backgroundImage.slice(5, -2) }));

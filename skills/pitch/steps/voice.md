@@ -25,6 +25,18 @@ python3 $SK/scripts/voice.py --list-voices --provider elevenlabs   # curated arc
 - **VoiceStudio and the system voice:** `--list-voices --provider voicestudio|os`, then `--voice <id>`.
 - Rough match: `calm` demos get an even or warm voice with a slow style; `bold` gets firm or bright; `wild`/`insane` get excitable or forward with a fast, punchy style.
 
+**Cast the voice to the cut's mood.** The music genre (from the reveal archetype, `recipes/archetypes.md`) sets the energy the voice has to sit in:
+
+| Music / mood | Voice (Gemini) | Style direction | Delivery |
+|---|---|---|---|
+| `noir-minimal`, `minimal-tech` (dark, sparse) | `Algenib`, `Iapetus`, `Orus`: dry, low, grounded | "dry, low, crisp, no smile" | tight: short lines, quick pickups, no lingering on the last word |
+| `cinematic-pulse` (staged, physical) | `Orus`, `Alnilam`, `Gacrux`: firm, mature | "measured, grounded, confident" | each line ends on the mechanical event, then silence |
+| `kinetic`, `indie-electro`, `hype` | `Kore`, `Fenrir`, `Puck`: firm or forward | "fast, punchy, grinning" | quick and on the beat |
+| `editorial`, `ambient-pulse` (documentary) | `Schedar`, `Charon`, `Sadaltager`: even, informative | "even, precise, unhurried" | measured, room between lines |
+| `calm`, `jazz-hop`, `lofi` (walkthrough) | `Umbriel`, `Algieba`: easy-going, smooth | "relaxed, warm, conversational" | unhurried |
+
+Never pair a slow, upbeat tutorial voice (`Puck`, `Umbriel` at a relaxed pace, a smiling "friendly explainer" style) with a sparse dark track (`noir-minimal`, `cinematic-pulse`, `minimal-tech`): over a sparse bed it sounds like a different video. On those cuts write shorter lines, ask for a drier, crisper style, and keep the lines tight to the cuts. With ElevenLabs or VoiceStudio, pick the voice whose description matches the same row.
+
 If only the system voice is available, follow the Voice row rules in `steps/plan.md` (ask once with all six options, never paste or request a key in chat).
 
 Keys live in the user-global file `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\\pitch\\.env` on Windows), or the shell environment. `voice.py --init-env` creates the file and `voice.py --set-key gemini|elevenlabs` saves a key into it (the user runs it, the key is not shown). A `./.env` in the project is read as a fallback and never written. Order: environment, the user-global file, `./.env`, an old skill `.env`. `--probe` says which one each key came from. **Never ask for a key in chat** (if one gets pasted anyway, see `steps/plan.md`). `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.

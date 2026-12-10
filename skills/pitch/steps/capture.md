@@ -51,7 +51,7 @@ Never run `sudo`. Never change the user's real databases, accounts or production
 
 ## Turning shots into motion
 
-Flat screenshots on black are on the banlist. Frame them the way the archetype does: a device or window with soft depth (`hardware-clean`, where `blocks/wall.js` can stage several captures), a grid crop with a rule (`swiss-editorial`), terminal chrome (`terminal-noir`), `blocks/browser.js` for a web product's closing beat. At effort `max`, give at least one section that archetype's staging.
+Flat screenshots on black are on the banlist. Frame them the way the archetype does: a device or window with soft depth (`hardware-clean`, where `blocks/wall.js` can stage several captures), a grid crop with a rule (`swiss-editorial`), terminal chrome (`terminal-noir`), `blocks/browser.js` for a web product's closing beat, `blocks/ui-stage.js` for a lit 3D stage with a cursor and a match-cut lift-off (`studio-3d`). At effort `max`, give at least one section that archetype's staging.
 
 ## Before moving on
 

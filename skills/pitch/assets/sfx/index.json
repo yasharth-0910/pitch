@@ -163,5 +163,30 @@
   "use": "round bubble pop: badges, counters, small UI items appearing",
   "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
   "seconds": 0.13
+ },
+ "paper-slide": {
+  "use": "paper sliding on paper (0.5 s): sheets, layered cards fanning out, a highlighter pass",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.51
+ },
+ "tactile-click": {
+  "use": "dry tactile click with a little body: split-flap ticks, counters landing, a cursor on a real key",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.09
+ },
+ "lock-thud": {
+  "use": "a latch closing with a low thud (0.5 s): a barrier locking, a stamp landing",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.51
+ },
+ "scan-sweep": {
+  "use": "a fast bright scan sweep (0.6 s): scanner wipes, a scan line running down a page",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.61
+ },
+ "sub-hit": {
+  "use": "a short sub impact (0.9 s): a match cut, a reveal, the drop in a restrained cut",
+  "source": "synthesized for Pitch (tools/build_sfx.py), CC0",
+  "seconds": 0.91
  }
 }

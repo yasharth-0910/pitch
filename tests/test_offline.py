@@ -144,7 +144,8 @@ class Base(unittest.TestCase):
     def run_voice(self, *args, **env) -> subprocess.CompletedProcess:
         e = {**os.environ, "XDG_CONFIG_HOME": str(self.tmp / "cfg"), "PITCH_STATE": str(self.state), "VOICESTUDIO_URL": f"http://127.0.0.1:{self.port}/elevenlabs",
              "PITCH_TEST_GEMINI_API": f"http://127.0.0.1:{self.port}", "GEMINI_API_KEY": "test-key-not-real",
-             "PITCH_TEST_ELEVENLABS_URL": f"http://127.0.0.1:{self.port}", "ELEVENLABS_API_KEY": "test-el-key-not-real", **env}
+             "PITCH_TEST_ELEVENLABS_URL": f"http://127.0.0.1:{self.port}", "ELEVENLABS_API_KEY": "test-el-key-not-real",
+             "PITCH_WHISPER": "off", **env}  # deterministic: a locally installed Whisper never joins these runs
         return subprocess.run([sys.executable, str(SCRIPTS / "voice.py"), *args], capture_output=True, text=True, env=e, cwd=self.tmp, stdin=subprocess.DEVNULL)
 
 
@@ -671,7 +672,7 @@ class MusicV3Tests(unittest.TestCase):
         probe = f"""
 import sys; sys.path.insert(0, {str(SCRIPTS)!r})
 import numpy as np, compose as c
-assert len(c.GENRES) == 18, len(c.GENRES)
+assert len(c.GENRES) == 20, len(c.GENRES)
 for g in ("house", "synthwave", "lofi", "cinematic", "hype", "chiptune", "calm", "bright"):
     assert g in c.GENRES, g
 for g in c.GENRES:
@@ -756,8 +757,9 @@ print("ok")
     def test_new_sfx_present_and_audible(self):
         d = SK / "assets" / "sfx"
         idx = json.loads((d / "index.json").read_text())
-        self.assertEqual(len(idx), 33)
-        for name in ("key-mech", "cursor-click", "dither-dissolve", "swoosh-crisp", "polarity-snap", "ui-pop", "sub-drop"):
+        self.assertEqual(len(idx), 38)
+        for name in ("key-mech", "cursor-click", "dither-dissolve", "swoosh-crisp", "polarity-snap", "ui-pop", "sub-drop",
+                     "paper-slide", "tactile-click", "lock-thud", "scan-sweep", "sub-hit"):
             self.assertIn(name, idx)
             err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(d / f"{name}.ogg"), "-af", "volumedetect", "-f", "null", "-"],
                                  capture_output=True, text=True).stderr
@@ -2284,6 +2286,942 @@ class V033AudioTests(Base):
             px = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(icon), "-vf", "crop=1:1:355:276", "-f", "rawvideo",
                                  "-pix_fmt", "rgba", "-"], capture_output=True, check=True).stdout
             self.assertEqual("#%02x%02x%02x" % tuple(px[:3]), "#ec6636", icon)  # the orange dot
+
+
+def node_eval(code: str) -> str:
+    """Run a snippet with node (or Electron as node) and return its stdout."""
+    exe = shutil.which("node")
+    env = dict(os.environ)
+    if not exe:
+        exe = electron()
+        env["ELECTRON_RUN_AS_NODE"] = "1"
+    if not exe:
+        raise unittest.SkipTest("neither node nor the runtime is installed")
+    r = subprocess.run([exe, "-e", code], capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+class V040PreviewTests(unittest.TestCase):
+    """v0.4.0: render.cjs --preview (2/3 size, 15 fps, fast encode) and the SLOW RENDER guard."""
+
+    def test_preview_plan_scales_both_orientations(self):
+        out = node_eval(f"""const P = require({str(SCRIPTS / "preview.cjs")!r});
+console.log(JSON.stringify([P.scale, P.plan({{ width: 1920, height: 1080, fps: 30, out: "../out/demo.mp4" }}),
+  P.plan({{ width: 1080, height: 1920, fps: 60, out: "short.mp4" }}), P.plan({{ width: 640, height: 360, fps: 10, out: "o.mp4" }})]))""")
+        scale, land, vert, small = json.loads(out)
+        self.assertAlmostEqual(scale, 4 / 3)
+        self.assertEqual((land["width"], land["height"], land["fps"], land["out"]), (1280, 720, 15, "../out/demo-preview.mp4"))
+        self.assertEqual((vert["width"], vert["height"], vert["fps"]), (720, 1280, 15))
+        self.assertEqual((small["width"], small["height"], small["fps"]), (426, 240, 10))  # never above the page's own fps
+        self.assertIn("ultrafast", land["x264"])
+
+    def test_preview_render_and_slow_effects_warning(self):
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "p.html").write_text("""<!doctype html><html><body style="margin:0;background:#111">
+<svg width="0" height="0"><filter id="n"><feTurbulence baseFrequency="0.8"/></filter></svg>
+<div id="bg" style="position:absolute;inset:0;background:#335;filter:blur(8px)"></div>
+<div id="box" style="position:absolute;left:10%;top:30%;width:30%;height:40%;background:#fff"></div>
+<script>window.__render = { width: 640, height: 360, fps: 30, out: "o.mp4", poster: 1 };
+window.__duration = 2; window.__ready = Promise.resolve(true);
+window.__seek = (t) => { document.getElementById("box").style.left = 10 + t * 20 + "%"; return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>""")
+        r = subprocess.run([e, str(SCRIPTS / "render.cjs"), str(tmp / "p.html"), "--preview"], capture_output=True, text=True, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SLOW RENDER: SVG feTurbulence", r.stdout)
+        self.assertIn("SLOW RENDER: full-frame blur(8px) on div#bg", r.stdout)
+        self.assertFalse((tmp / "o.mp4").exists())  # the real output is never touched
+        self.assertFalse((tmp / "o.jpg").exists())  # no poster for a draft
+        info = load_script_module("gate").video_info(tmp / "o-preview.mp4")
+        self.assertEqual((info["width"], info["height"], info["fps"]), (426, 240, 15))
+        self.assertAlmostEqual(info["duration"], 2.0, delta=0.1)
+
+    def test_whip_is_crisp_by_default(self):
+        js = (SK / "blocks" / "motion.js").read_text()
+        whip = js[js.index("    whip("):js.index("    push(")]
+        self.assertIn("blur = 0", whip)
+        self.assertNotIn('filter: "blur(24px)"', whip)
+
+
+class V040FilmGrammarTests(unittest.TestCase):
+    """v0.4.0: one line over several cuts (J/L-cuts) and intended visual holds in mix.py."""
+
+    SCENES = [{"id": "a", "start": 0, "end": 2}, {"id": "b", "start": 2, "end": 3.2}, {"id": "c", "start": 3.2, "end": 6},
+              {"id": "show", "start": 6, "end": 9.5, "visual_hold": True}, {"id": "end", "start": 9.5, "end": 12}]
+
+    def problems(self, lines, lengths, holds=None, scenes=None):
+        mix = load_script_module("mix")
+        sc, hs = mix.load_scenes({"scenes": scenes or self.SCENES, **({"visual_holds": holds} if holds else {})})
+        return " | ".join(mix.sync_problems(lines, lengths, 20, sc, hs))
+
+    def test_scene_span_bridges_quick_cuts(self):
+        self.assertIn("past scene a", self.problems([{"t": 0.3, "scene": "a"}], [5]))  # the old one-scene rule
+        self.assertEqual(self.problems([{"t": 0.3, "scene_span": ["a", "c"]}], [5]), "")  # L-cut over a, b and c
+        self.assertEqual(self.problems([{"t": 0.3, "scenes": ["a", "b", "c"]}], [5]), "")
+        self.assertEqual(self.problems([{"t": 1.95, "scene_span": [0, 2]}], [3.5]), "")  # J-cut: starts under a, by index
+        out = self.problems([{"t": 0.3, "scene_span": ["a", "b"]}], [5])
+        self.assertIn("past scene b (last of the span)", out)
+        self.assertIn("before scene b (first of the span)", self.problems([{"t": 1.5, "scene_span": ["b", "c"]}], [2]))
+        self.assertIn("no scene 'zz'", self.problems([{"t": 0.3, "scene_span": ["a", "zz"]}], [1]))
+        self.assertIn("runs backwards", self.problems([{"t": 0.3, "scene_span": ["c", "a"]}], [1]))
+
+    def test_visual_hold_is_not_dead_air(self):
+        lines = [{"t": 3.3, "scene": "c"}, {"t": 9.6, "scene": "end"}]
+        self.assertEqual(self.problems(lines, [2.5, 1]), "")  # 4.1 s quiet, 3.5 s of it the showcase
+        plain = [{k: v for k, v in s.items() if k != "visual_hold"} for s in self.SCENES]
+        self.assertIn("dead air", self.problems(lines, [2.5, 1], scenes=plain))
+        self.assertEqual(self.problems(lines, [2.5, 1], scenes=plain, holds=[[6, 9.5]]), "")  # script-level visual_holds
+        self.assertEqual(self.problems(lines, [2.5, 1], scenes=[{**s, "hold": s["id"] == "show"} for s in plain]), "")
+
+    def test_old_single_scene_scripts_unchanged(self):
+        mix = load_script_module("mix")
+        scenes = [{"id": "a", "start": 0, "end": 4}, {"id": "b", "start": 4, "end": 8}]
+        lines = [{"t": 0.3, "scene": "a"}, {"t": 4.3, "scene": 1}, {"t": 6.4}]
+        self.assertEqual(mix.sync_problems(lines, [2, 2, 1.5], 20, scenes, []), [])
+        self.assertIn("past scene b", " ".join(mix.sync_problems([{"t": 4.3}], [4.2], 20, scenes, [])))
+
+    def test_gate_accepts_a_spanning_line(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        video, script, audit = make_video(tmp / "v.mp4", 6), tmp / "short.json", tmp / "audit.json"
+        audit.write_text(json.dumps({"ok": True, "frames": []}))
+        (tmp / "short-vo").mkdir()
+        (tmp / "short-vo" / "00.wav").write_bytes(to_wav(tone(3.0).tobytes()))
+        script.write_text(json.dumps({"lines": [{"t": 0.3, "text": "one", "scene_span": ["a", "b"]}],
+                                      "scenes": [{"id": "a", "start": 0, "end": 1.5}, {"id": "b", "start": 1.5, "end": 6}]}))
+        r = run_script("gate.py", video, "--audit", audit, "--size", "320x180", "--fps", "30", "--script", script)
+        self.assertIn("PASS sync", r.stdout, r.stdout + r.stderr)
+
+
+class V040MotionAuditTests(unittest.TestCase):
+    """v0.4.0: DEAD HOLD (temporal), REPEATED LAYOUT, centered negative space, DEBUG CHROME and LEGAL TEXT."""
+
+    def test_motion_math(self):
+        out = node_eval(f"""const M = require({str(SCRIPTS / "motioncheck.cjs")!r});
+const frame = (v, moved = 0) => {{ const b = Buffer.alloc(64 * 36 * 4, v); for (let i = 0; i < moved; i++) b[i * 4] = 255 - v; return b; }};
+const run = (frames) => M.stillFor(frames.map((px, i) => ({{ t: i * 0.5, px }})));
+console.log(JSON.stringify({{
+  times: M.times(1, 4, 10), capped: M.times(1, 1.8, 10), end: M.times(9, null, 10),
+  frozen: run([frame(20), frame(20), frame(20), frame(20)]), caret: run([frame(20), frame(20, 3), frame(20), frame(20, 3)]),
+  moving: run([frame(20), frame(20, 300), frame(20), frame(20, 300)]), half: run([frame(20), frame(20, 300), frame(20, 300), frame(20, 300)]),
+  limit: M.LIMIT }}))""")
+        d = json.loads(out)
+        self.assertEqual(d["times"], [1, 1.5, 2, 2.5, 3])
+        self.assertEqual(d["capped"], [1, 1.5])  # stops before the next audited beat
+        self.assertEqual(d["end"], [9, 9.5])  # and before the end
+        self.assertEqual(d["frozen"], 1.5)
+        self.assertEqual(d["caret"], 1.5)  # a blinking caret is not motion
+        self.assertEqual(d["moving"], 0)
+        self.assertEqual(d["half"], 1.0)
+        self.assertGreater(d["frozen"], d["limit"])
+        self.assertLess(d["half"], d["limit"])
+
+    def setUp(self):
+        if self._testMethodName == "test_motion_math":
+            return
+        self.e = electron()
+        if not self.e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+
+    def audit(self, body: str, times=("1", "3", "5"), seek: str = "", css: str = "") -> dict:
+        (self.tmp / "p.html").write_text(f"""<!doctype html><html><head><style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#0b0c0e;color:#f2f0ea;font:700 40px Georgia,serif}}
+.a{{position:absolute}} {css}</style></head><body>{body}
+<script>window.__render = {{ width: 640, height: 360, fps: 10, out: "o.mp4" }}; window.__duration = 7; window.__ready = Promise.resolve(true);
+window.__seek = (t) => {{ {seek} return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); }};</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "p.html"), str(self.tmp / "st"), *times, "--audit", "--json"],
+                           capture_output=True, text=True, timeout=180)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    @staticmethod
+    def codes(report: dict, blocking: bool | None = None) -> list[set]:
+        return [{i["code"] for i in f["issues"] if blocking is None or i["blocking"] == blocking} for f in report["frames"][1:]]
+
+    # The page is 640x360, seen in a 320x180 window: positions below are in that window's pixels.
+    HERO = '<div id="h" class="a" style="left:30px;top:30px;width:180px;height:90px;background:#f2f0ea;color:#101418">Ship it</div>'
+
+    def test_dead_hold_flags_frozen_beats_only(self):
+        frozen = self.audit(self.HERO)
+        self.assertTrue(frozen["ok"], frozen)  # advisory: never blocks
+        self.assertEqual([("DEAD HOLD" in c) for c in self.codes(frozen, False)], [True, True, True])
+        drift = self.audit(self.HERO, seek='document.getElementById("h").style.transform = `translateX(${t * 30}px)`;')
+        self.assertFalse(any("DEAD HOLD" in c for c in self.codes(drift)), drift)
+        short = self.audit(self.HERO, times=("1", "2"))  # beat 1 lasts 1 s: too short to call
+        self.assertEqual([("DEAD HOLD" in c) for c in self.codes(short)], [False, True])
+
+    def test_repeated_layout_across_three_scenes(self):
+        diagram = ('<div class="a" style="left:15px;top:20px;width:100px;height:70px;background:#2a2f36"></div>'
+                   '<div class="a" style="left:125px;top:50px;width:40px;height:3px;background:#e33"></div>'
+                   '<div class="a" style="left:175px;top:20px;width:120px;height:100px;background:#f2f0ea;color:#101418;font-size:20px" id="c">x</div>')
+        swap = 'document.getElementById("c").textContent = "card " + t; document.body.style.background = t > 2 ? "#14161a" : "#0b0c0e";'
+        rep = self.audit(diagram, seek=swap)
+        self.assertEqual([("REPEATED LAYOUT" in c) for c in self.codes(rep, False)], [False, False, True])
+        moved = 'document.getElementById("c").style.top = (t > 4 ? 60 : 20) + "px";'
+        self.assertFalse(any("REPEATED LAYOUT" in c for c in self.codes(self.audit(diagram, seek=moved))))
+
+    def test_centered_hero_on_dark_space_is_a_composition(self):
+        centered = '<div class="a" style="left:115px;top:65px;width:90px;height:50px;background:#f2f0ea"></div>'
+        self.assertFalse(any("UNDERSIZED HERO" in c for c in self.codes(self.audit(centered, times=("1",)))))
+        corner = centered.replace("left:115px;top:65px", "left:10px;top:10px")
+        self.assertIn("UNDERSIZED HERO", self.codes(self.audit(corner, times=("1",)), True)[0])
+        light = self.audit(centered.replace("#f2f0ea", "#101418"), times=("1",), css="html,body{background:#e8e6e1}")
+        self.assertIn("UNDERSIZED HERO", self.codes(light, True)[0])  # small on a light, empty frame is still small
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=600x120:d=1", "-frames:v", "1", str(self.tmp / "shot.png")], check=True)
+        framed = '<img class="a" src="shot.png" style="left:10px;top:86px;width:300px;height:36px">'
+        self.assertNotIn("DEAD BAND", self.codes(self.audit(framed, times=("1",)))[0])  # dark bands top and bottom
+        cropped = framed.replace("top:86px", "top:10px")
+        self.assertIn("DEAD BAND", self.codes(self.audit(cropped, times=("1",)), True)[0])  # one-sided: a bad crop
+
+    def test_debug_chrome_and_legal_text(self):
+        crumb = '<div class="a" style="left:220px;top:6px;font:9px Menlo,monospace">real app · localhost:5173</div>'
+        legal = ('<p class="a" style="left:30px;top:130px;width:260px;margin:0;font:10px Georgia,serif">Not affiliated with any brand. '
+                 'All trademarks belong to their owners. Results may vary on your machine.</p>')
+        report = self.audit(self.HERO + crumb + legal, times=("1", "3"))
+        first, last = self.codes(report, False)
+        self.assertTrue({"DEBUG CHROME", "LEGAL TEXT"} <= first, report)
+        self.assertIn("DEBUG CHROME", last)
+        self.assertNotIn("LEGAL TEXT", last)  # fine print is fine on the end card
+        tagline = '<div class="a" style="left:30px;top:130px;font-size:30px">local · private · fast</div>'
+        self.assertNotIn("DEBUG CHROME", self.codes(self.audit(self.HERO + tagline, times=("1",)))[0])  # big type is design
+
+
+class V040WhisperTests(Base):
+    """v0.4.0: local Whisper word alignment for whole takes, with the pause splitter as the fallback."""
+
+    TEXTS = ["It ships today.", "On every platform.", "Free and open source."]
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(SCRIPTS))
+        import voice
+        self.v = voice
+        voice.WORDS.clear()
+        self.out = self.tmp / "vo"
+        self.out.mkdir()
+
+    def take(self):
+        """Three lines of tone (0.35 s a word) with 0.6 s gaps, and the word times Whisper would report.
+        The second line's "On" is misheard as "Ahn" and the last word as "sauce"."""
+        pcm, words, t = silence(0.3), [], 0.3
+        heard = [["It", "ships", "today."], ["Ahn", "every", "platform."], ["Free", "and", "open", "sauce."]]
+        for i, line in enumerate(heard):
+            for w in line:
+                pcm += tone(0.35)
+                words.append((w, round(t, 3), round(t + 0.33, 3)))
+                t += 0.35
+            pcm += silence(0.6 if i < 2 else 0.3)
+            t += 0.6 if i < 2 else 0.3
+        take = self.tmp / "take.wav"
+        take.write_bytes(to_wav(pcm.tobytes()))
+        return take, words
+
+    def test_parse_openai_whisper_json(self):
+        j = {"text": " It ships.", "segments": [{"words": [{"word": " It", "start": 0.3, "end": 0.5, "probability": 0.9},
+                                                          {"word": " ships.", "start": 0.52, "end": 0.9}]},
+                                                {"words": [{"word": " ", "start": 1, "end": 1}]}, {"text": "no words"}]}
+        self.assertEqual(self.v.parse_whisper_json(j), [("It", 0.3, 0.5), ("ships.", 0.52, 0.9)])
+
+    def test_align_puts_a_misheard_opener_on_the_right_side(self):
+        _, words = self.take()
+        self.assertEqual(self.v.align_words(words, self.TEXTS), [(0, 2), (3, 5), (6, 9)])
+        # "On" heard right after "today" with no gap, a long pause after it: it goes with the line before.
+        close = [*words[:3], ("Ahn", 1.36, 1.4), *[(w, a + 0.5, b + 0.5) for w, a, b in words[4:]]]
+        self.assertEqual(self.v.align_words(close, self.TEXTS)[0], (0, 3))
+        self.assertIsNone(self.v.align_words([("totally", 0, 1), ("different", 1, 2)], self.TEXTS))
+        self.assertIsNone(self.v.align_words(words[:6], self.TEXTS))  # the last line was never heard
+
+    def test_split_by_words_cuts_clips_and_times_every_script_word(self):
+        take, words = self.take()
+        warns = self.v.split_by_words(take, self.TEXTS, words, self.out, first=2)
+        self.assertEqual(warns, [])
+        for i, n in enumerate((3, 3, 4)):
+            self.assertAlmostEqual(wav_len(self.out / f"{2 + i:02d}.wav"), 0.35 * n + 0.15, delta=0.1, msg=f"line {i}")
+            ws = self.v.WORDS[2 + i]
+            self.assertEqual([w for w, _, _ in ws], self.TEXTS[i].split())  # the script's words, for captions
+            self.assertTrue(all(0 <= a < b for _, a, b in ws), ws)
+            self.assertTrue(all(ws[k][2] <= ws[k + 1][1] + 1e-6 for k in range(len(ws) - 1)), ws)
+        self.assertAlmostEqual(self.v.WORDS[3][0][1], 0.08, delta=0.03)  # "On" (heard "Ahn") opens its own clip
+        self.assertAlmostEqual(self.v.WORDS[4][3][1], self.v.WORDS[4][2][2] + 0.02, delta=0.03)  # "source." from "sauce."
+
+    def test_split_take_uses_whisper_then_falls_back(self):
+        take, words = self.take()
+        with mock.patch.object(self.v, "whisper_words", return_value=words):
+            self.assertEqual(self.v.split_take(take, self.TEXTS, self.out), [])
+        self.assertEqual(sorted(self.v.WORDS), [0, 1, 2])
+        self.v.WORDS.clear()
+        for heard in (None, [("nothing", 0.3, 0.6), ("alike", 0.7, 0.9)]):
+            with mock.patch.object(self.v, "whisper_words", return_value=heard), mock.patch("builtins.print"):
+                warns = self.v.split_take(take, self.TEXTS, self.out)
+            self.assertEqual(warns, [], heard)  # the pause splitter's clean cut
+            self.assertEqual(self.v.WORDS, {})
+            for i, n in enumerate((3, 3, 4)):
+                self.assertAlmostEqual(wav_len(self.out / f"{i:02d}.wav"), 0.35 * n, delta=0.12)
+
+    def test_backend_detection_model_choice_and_cli_call(self):
+        with mock.patch.dict(os.environ, {"PITCH_WHISPER": "off"}):
+            self.assertIsNone(self.v.whisper_backend())
+            self.assertIsNone(self.v.whisper_words(Path("x.wav")))
+        home = self.tmp / "home"
+        (home / ".cache" / "whisper").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            os.environ.pop("PITCH_WHISPER_MODEL", None)
+            self.assertEqual(self.v.whisper_model("whisper"), "base")  # nothing downloaded
+            for f in ("medium.pt", "small.en.pt", "large-v3.pt"):
+                (home / ".cache" / "whisper" / f).touch()
+            self.assertEqual(self.v.whisper_model("whisper"), "small.en")  # the smallest one already here
+            with mock.patch.dict(os.environ, {"PITCH_WHISPER_MODEL": "tiny"}):
+                self.assertEqual(self.v.whisper_model("whisper"), "tiny")
+        take, words = self.take()
+
+        def fake_run(cmd, **kw):
+            self.assertEqual(cmd[:2], ["whisper", str(take)])
+            self.assertIn("--word_timestamps", cmd)
+            self.assertEqual(cmd[cmd.index("--initial_prompt") + 1], "the script")
+            out = Path(cmd[cmd.index("--output_dir") + 1])
+            (out / "take.json").write_text(json.dumps({"segments": [{"words": [{"word": f" {w}", "start": a, "end": b} for w, a, b in words]}]}))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(self.v, "whisper_backend", return_value="whisper"), mock.patch.object(self.v.subprocess, "run", side_effect=fake_run), \
+                mock.patch.dict(os.environ, {"PITCH_WHISPER_MODEL": "base"}), mock.patch("builtins.print"):
+            self.assertEqual(self.v.whisper_words(take, "the script"), words)
+        with mock.patch.object(self.v, "whisper_backend", return_value="whisper"), \
+                mock.patch.object(self.v.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "whisper")), mock.patch("builtins.print"):
+            self.assertIsNone(self.v.whisper_words(take))  # a crash hands over to the pause splitter
+
+    def test_split_command_saves_whisper_word_times(self):
+        take, words = self.take()
+        s = self.script()
+        s.write_text(json.dumps({"end": 20, "lines": [{"t": 5 * i, "text": t} for i, t in enumerate(self.TEXTS)]}))
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "whisper"  # stands in for the openai-whisper command: prints the word times
+        payload = json.dumps({"segments": [{"words": [{"word": w, "start": a, "end": b} for w, a, b in words]}]})
+        fake.write_text(f"#!{sys.executable}\nimport sys, pathlib\na = sys.argv\npathlib.Path(a[a.index('--output_dir') + 1], 'take.json').write_text({payload!r})\n")
+        fake.chmod(0o755)
+        r = self.run_voice("split", str(s), str(take), PITCH_WHISPER="", PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", PITCH_WHISPER_MODEL="base")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("local Whisper (whisper, base)", r.stdout)
+        meta = json.loads(s.with_name("short-vo").joinpath("meta.json").read_text())
+        self.assertEqual([w for w, _, _ in meta["words"]["1"]], self.TEXTS[1].split())
+        r = subprocess.run([sys.executable, str(SCRIPTS / "captions.py"), str(s)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual({ln["mode"] for ln in json.loads(s.with_name("short-words.json").read_text())["lines"]}, {"voice"})
+
+
+class V040ModelGuardTests(Base):
+    """v0.4.0: one TTS model per video, and free replays of voice samples."""
+
+    def setUp(self):
+        super().setUp()
+        self.saved = Fake.gemini_429
+        Fake.gemini_429 = set()
+
+    def tearDown(self):
+        Fake.gemini_429 = self.saved
+
+    def posts(self) -> list[str]:
+        return [c for c in Fake.calls if c.startswith("POST")]
+
+    def test_mixed_models_warned_then_revoiced_uniformly_in_one_request(self):
+        s = self.script()
+        r = self.run_voice("speak", str(s), "--provider", "gemini")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        meta = lambda: json.loads(s.with_name("short-vo").joinpath("meta.json").read_text())
+        self.assertEqual(set(meta()["models"].values()), {"gemini-3.8-flash-tts"})
+        Fake.gemini_429 = {"gemini-3.8-flash-tts"}  # the main model's daily cap is gone: a redo lands on lite
+        r = self.run_voice("redo", str(s), "1", "--provider", "gemini")
+        self.assertIn("WARNING MIXED VOICE MODELS", r.stdout)
+        self.assertIn("lines 1 on gemini-3.8-flash-lite-tts", r.stdout)
+        self.assertIn(f"speak {s} --model gemini-3.8-flash-lite-tts", r.stdout)
+        self.assertEqual(meta()["models"], {"0": "gemini-3.8-flash-tts", "1": "gemini-3.8-flash-lite-tts", "2": "gemini-3.8-flash-tts"})
+        Fake.calls = []
+        r = self.run_voice("speak", str(s), "--provider", "gemini", "--model", "gemini-3.8-flash-lite-tts")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("re-voicing every line", r.stdout)
+        self.assertNotIn("MIXED", r.stdout)
+        self.assertEqual(len(self.posts()), 1)  # the whole script in one take
+        self.assertEqual(set(meta()["models"].values()), {"gemini-3.8-flash-lite-tts"})
+        Fake.calls = []
+        self.assertIn("nothing sent", self.run_voice("speak", str(s), "--provider", "gemini", "--model", "gemini-3.8-flash-lite-tts").stdout)
+
+    def test_old_meta_without_per_line_models_still_caches(self):
+        s = self.script()
+        self.run_voice("speak", str(s), "--provider", "gemini")
+        mp = s.with_name("short-vo") / "meta.json"
+        meta = json.loads(mp.read_text())
+        del meta["models"]
+        mp.write_text(json.dumps(meta))
+        Fake.calls = []
+        self.assertIn("nothing sent", self.run_voice("speak", str(s), "--provider", "gemini").stdout)
+        self.assertEqual(self.posts(), [])
+
+    def test_mixed_models_message(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import voice
+        self.assertEqual(voice.mixed_models({"0": "a", "1": "a"}), "")
+        self.assertEqual(voice.mixed_models({}), "")
+        w = voice.mixed_models({"0": "a", "2": "b", "1": "a", "10": "b"})
+        self.assertIn("lines 0, 1 on a; lines 2, 10 on b", w)
+        self.assertTrue(w.endswith("--model b"))  # by default the last line's model
+        self.assertTrue(voice.mixed_models({"0": "a", "1": "b", "2": "a"}, "b").endswith("--model b"))  # the one just used
+
+    def test_gate_fails_a_voiced_video_with_mixed_models(self):
+        video, audit, script = make_video(self.tmp / "v.mp4", 6), self.tmp / "audit.json", self.tmp / "short.json"
+        audit.write_text(json.dumps({"ok": True, "frames": []}))
+        vo = self.tmp / "short-vo"
+        vo.mkdir()
+        for i in range(2):
+            (vo / f"{i:02d}.wav").write_bytes(to_wav(tone(1.0).tobytes()))
+        script.write_text(json.dumps({"lines": [{"t": 0.3, "text": "a"}, {"t": 2.0, "text": "b"}]}))
+        gate = lambda: run_script("gate.py", video, "--audit", audit, "--size", "320x180", "--fps", "30", "--script", script).stdout
+        (vo / "meta.json").write_text(json.dumps({"models": {"0": "gemini-3.8-flash-tts", "1": "gemini-3.8-flash-tts", "5": "x"}}))
+        self.assertIn("PASS sync", gate())  # a stale entry for a line that no longer exists doesn't count
+        (vo / "meta.json").write_text(json.dumps({"models": {"0": "gemini-3.8-flash-tts", "1": "gemini-3.8-flash-lite-tts"}}))
+        out = gate()
+        self.assertIn("FAIL sync", out)
+        self.assertIn("different models", out)
+
+    def test_voice_samples_replay_free_even_without_budget(self):
+        r = self.run_voice("try", "Hello there.", "--provider", "gemini", "--voice", "Puck", "--style", "warm")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertIn("cached", r.stdout)
+        Fake.calls = []
+        self.run_voice("note", "gemini-3.8-flash-tts", "10")
+        self.run_voice("note", "gemini-3.8-flash-lite-tts", "10")  # no budget left at all
+        r = self.run_voice("try", "Hello there.", "--provider", "gemini", "--voice", "Puck", "--style", "warm")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("from the cached sample, nothing sent", r.stdout)
+        self.assertEqual(self.posts(), [])
+        self.assertNotEqual(self.run_voice("try", "Another line.", "--provider", "gemini", "--voice", "Puck").returncode, 0)
+        self.assertEqual(self.posts(), [])
+        listing = self.run_voice("voices", "--provider", "gemini").stdout
+        self.assertRegex(listing, r"Puck .*sample cached")
+        self.assertNotRegex(listing, r"Kore .*sample cached")
+
+
+class V040DeliverableTests(unittest.TestCase):
+    """v0.4.0: demo-output/ holds only current deliverables."""
+
+    def setUp(self):
+        self.out = Path(tempfile.mkdtemp(prefix="pitch-test-")) / "demo-output"
+        self.out.mkdir()
+
+    def put(self, name: str, age: float = 0) -> Path:
+        f = self.out / name
+        f.write_bytes(b"x")
+        os.utime(f, (2_000_000 - age, 2_000_000 - age))
+        return f
+
+    def test_strays_leftovers_and_stale_images(self):
+        gate = load_script_module("gate")
+        for name in ("teaser.mp4", "teaser.jpg", "teaser.txt", "teaser.srt", "teaser-thumb.jpg", "teaser-thumb-small.png", "social-card.png",
+                     "social-card-small.png", ".DS_Store"):
+            self.put(name)
+        (self.out / "ref").mkdir()  # folders (user recordings) are left alone
+        self.assertEqual(gate.out_problems(self.out), [])
+        self.put("teaser-v2.mp4")
+        self.put("teaser-preview.mp4")
+        self.put("demo.jpg")  # the poster of a demo that was dropped
+        self.put("demo-thumb-small.png")
+        self.put("teaser-thumb-b.jpg", age=50)  # made before the last teaser render (its poster)
+        self.put("social-card.png", age=50)
+        bad = "\n".join(gate.out_problems(self.out))
+        for want in ("teaser-v2.mp4: not a deliverable", "teaser-preview.mp4: not a deliverable", "demo.jpg: left from a demo video",
+                     "demo-thumb-small.png: preview of an image that is gone", "teaser-thumb-b.jpg: made before the last teaser render",
+                     "social-card.png: made before every video", "$WORK/old/"):
+            self.assertIn(want, bad)
+        for fine in ("teaser.mp4", "teaser-thumb.jpg:", "teaser.txt", "social-card-small.png"):
+            self.assertNotIn(fine, bad)
+
+    def test_gate_runs_it_only_on_demo_output(self):
+        video = make_video(self.out / "short.mp4")
+        audit = self.out.parent / "audit.json"
+        audit.write_text(json.dumps({"ok": True, "frames": []}))
+        run = lambda v: run_script("gate.py", v, "--audit", audit, "--size", "320x180", "--fps", "30")
+        self.assertIn("PASS deliverables", run(video).stdout)
+        self.put("short-v1.mp4")
+        r = run(video)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("FAIL deliverables", r.stdout)
+        self.assertIn("short-v1.mp4", r.stdout)
+        elsewhere = make_video(self.out.parent / "short.mp4")
+        self.assertNotIn("deliverables", run(elsewhere).stdout)
+
+
+class V040DocsTests(unittest.TestCase):
+    def test_docs_cover_the_new_tools(self):
+        voice = (SK / "steps" / "voice.md").read_text()
+        for term in ("curl", "reranker", "ffmpeg", "sRGB", "LUFS", "SRT", "kubectl", "faster-whisper", "MIXED VOICE MODELS"):
+            self.assertIn(term, voice)
+        self.assertIn("--preview", (SK / "steps" / "render.md").read_text())
+        self.assertIn("scene_span", (SK / "steps" / "plan.md").read_text())
+        self.assertIn("feTurbulence", (SK / "recipes" / "motion.md").read_text())
+        self.assertIn("DEAD HOLD", (SK / "steps" / "check.md").read_text())
+
+
+
+STUDIO_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:#000;overflow:hidden}#stage{position:relative;width:640px;height:360px;overflow:hidden;background:#121417;color:#f2f0ea;font:600 18px sans-serif}
+.abs{position:absolute}#cam{inset:0}#title{left:20px;top:14px;font-size:26px}#fl{left:20px;top:52px;font:600 20px monospace}#num{left:20px;top:84px;font:700 26px monospace}
+#hl{left:20px;top:120px}#deck{left:240px;top:20px;width:120px;height:80px}.card{position:absolute;inset:0;background:#2b6cff}
+#pages{left:420px;top:20px;width:200px;height:90px}.pg{position:absolute;top:0;width:56px;height:80px;background:#f2f0ea}#stamp{left:520px;top:110px;color:#ff5a1f;font-size:22px}
+#pk{left:20px;top:160px;width:220px;height:90px}#wf{left:20px;top:260px;width:220px;height:40px}#sh{left:250px;top:130px;width:140px;height:40px;background:#2a2d33}
+#ui{left:250px;top:180px;width:370px;height:170px}svg{position:absolute;left:400px;top:120px}
+</style></head><body><div id="stage"><div id="far" class="abs" style="inset:0"></div><div id="cam" class="abs">
+<div id="title" class="abs">Scanner wipe</div><div id="fl" class="abs">FLAP 42</div><div id="num" class="abs"></div>
+<div id="hl" class="abs"><span id="mk">the one line</span></div>
+<div id="deck" class="abs"><div class="card"></div><div class="card" style="background:#f2f0ea"></div><div class="card" style="background:#ff5a1f"></div></div>
+<div id="pages" class="abs"><div class="pg" style="left:0"></div><div class="pg" style="left:70px"></div><div class="pg" style="left:140px"></div></div>
+<div id="stamp" class="abs">PASSED</div><div id="pk" class="abs"></div><div id="wf" class="abs"></div><div id="sh" class="abs"></div>
+<svg width="200" height="60"><path class="th" d="M0 10 C 60 10, 80 50, 200 50" stroke="#f2f0ea" stroke-width="2" fill="none"/>
+<path class="bm" d="M0 40 L 200 20" stroke="#ff5a1f" stroke-width="3" fill="none"/></svg>
+<div id="ui" class="abs"></div></div></div>
+<script>window.__errors=[];addEventListener("error",(e)=>__errors.push(String(e.message)));</script>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script src="ui-stage.js"></script><script>
+const $ = (s) => document.querySelector(s);
+const d = Motion.dial("studio-3d");
+Motion.camera("#cam", 0, 6, { push: d.push, pan: d.pan, tilt: d.tilt, planes: [{ sel: "#far", depth: 0.3 }] });
+Motion.scan("#title", 0.4, { dur: 1.2, color: "#ff5a1f" });
+Motion.flap("#fl", 1.0, { dur: 0.8, seed: 3 });
+Motion.roll("#num", 0.5, { from: 0, to: 1280, dur: 3, fmt: (n) => Math.round(n).toLocaleString("en-US") + " ms" });
+Motion.highlight("#mk", 1.1, { dur: 0.6 });
+Motion.context("#hl", 2.0, { from: 2, dur: 1.5 });
+Motion.layers("#deck .card", 0.8, { dur: 1.2 });
+Motion.sweep("#pages .pg", 2.5, { dur: 0.8, gap: 0.3, color: "#ff5a1f" });
+Motion.stamp("#stamp", 4.2);
+window.PK = Motion.packets("#pk", { from: 0, to: 6, lockAt: 2.5, lanes: 4, rate: 3, speed: 160, size: 8, seed: 2 });
+Motion.waveform("#wf", { from: 0, to: 6, bars: 24 });
+Motion.shimmer("#sh", 1.0, { dur: 0.8, every: 1.5, to: 6 });
+Motion.beam(".bm", 0.5, { dur: 1.0, every: 1.6, to: 6 });
+Motion.threads(".th", 0, 6, { speed: 60 });
+const ui = UIStage.mount($("#ui"), { frames: ["a.png", "b.png"], fps: 0.5, from: 0, to: 6, size: 0.6, aspect: 400 / 260,
+  cursor: [[0.2, 0.3, 1.0], [0.7, 0.5, 2.0, true]], scroll: [[2.2, 0], [3.0, 0.5]], lift: { at: 4.0, dur: 1.0, rect: [0.5, 0.4, 0.3, 0.2] } });
+window.KEYS = ui.clicks.concat([ui.liftEnd]);
+const tl = gsap.timeline({ paused: true }).set({}, {}, 6);
+window.__render = { width: 640, height: 360, fps: 30, out: "o.mp4" };
+window.__duration = 6;
+window.__ready = Promise.all([...document.images].map((i) => i.decode().catch(() => {}))).then(() => document.fonts.ready).then(() => true);
+window.__seek = (t) => { tl.seek(t, false); Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>"""
+
+
+class V040StudioMotionTests(unittest.TestCase):
+    """Wave 2: the motion intensity dial, studio primitives and the staged 3D UI frame."""
+
+    def load_motion(self, extra: str) -> str:
+        js = (SK / "blocks" / "motion.js").read_text()
+        return node_eval("const vm=require('vm');const ctx={window:{},console};vm.createContext(ctx);"
+                         f"vm.runInContext({json.dumps(js)},ctx);const M=ctx.window.Motion;" + extra)
+
+    def test_blocks_stay_frame_seekable(self):
+        # No CSS animations (they run on wall-clock time, not the seeked frame) and no unseeded randomness.
+        for f in sorted((SK / "blocks").glob("*.js")):
+            js = f.read_text()
+            self.assertNotIn("@keyframes", js, f.name)
+            self.assertNotIn("Math.random(", js, f.name)
+            self.assertNotRegex(js, r"\banimation\s*:", f.name)
+        self.assertIn("UIStage", (SK / "blocks" / "ui-stage.js").read_text())
+
+    def test_dial_levels_and_camera_bounds(self):
+        out = json.loads(self.load_motion("let bad='';try{M.dial('max')}catch(e){bad=e.message}"
+                                          "console.log(JSON.stringify(Object.assign({bad},M.DIAL)));"))
+        self.assertIn("studio-3d", out.pop("bad"))
+        self.assertEqual(set(out), {"editorial", "kinetic", "studio-3d"})
+        self.assertEqual(out["studio-3d"]["push"], 1.045)
+        self.assertEqual(out["studio-3d"]["perspective"], 1200)
+        self.assertLess(out["editorial"]["push"], out["kinetic"]["push"])
+        self.assertLess(out["kinetic"]["push"], out["studio-3d"]["push"])
+        self.assertEqual(out["editorial"]["tilt"], [0, 0])  # editorial: no 3D
+
+    def test_packets_keep_their_lanes_and_never_touch(self):
+        out = json.loads(self.load_motion(
+            "const o={from:0,to:8,lockAt:3,x:0.62,lanes:5,rate:3,speed:420,size:10,seed:4,width:640,height:360};"
+            "const P=M.packetPlan(o);const bad=[];let blockedSeen=0,passedAfter=0;"
+            "for(let f=0;f<=8*30;f++){const t=f/30;const ps=P.at(t);"
+            " for(const p of ps){if(p.blocked){blockedSeen++;if(p.x>o.x*o.width)bad.push(['past',t,p.x]);}"
+            "   else if(t>3.2&&p.x>o.x*o.width+o.size)passedAfter++;}"
+            " const by={};ps.forEach(p=>(by[p.lane]=by[p.lane]||[]).push(p));"
+            " for(const L in by){const xs=by[L].map(p=>p.x).sort((a,b)=>a-b);if(new Set(by[L].map(p=>p.y)).size!==1)bad.push(['y',t,L]);"
+            "   for(let i=1;i<xs.length;i++)if(xs[i]-xs[i-1]<o.size)bad.push(['touch',t,L,xs[i]-xs[i-1]]);}}"
+            "console.log(JSON.stringify({bad:bad.slice(0,5),lanes:P.lanes,hits:P.hits,blockedSeen,passedAfter}))"))
+        self.assertEqual(out["bad"], [])
+        self.assertEqual(len(out["lanes"]), 5)
+        ys = sorted(out["lanes"])
+        self.assertGreaterEqual(min(b - a for a, b in zip(ys, ys[1:])), 30)  # lanes far apart, never overlapping
+        self.assertTrue(out["hits"] and all(h >= 3 for h in out["hits"]) and out["hits"] == sorted(out["hits"]))
+        self.assertGreater(out["blockedSeen"], 0)
+        self.assertLess(out["passedAfter"], 60)  # only packets already past the barrier when it locked run on
+
+    def test_studio_page_seeks_deterministically(self):
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        for name, c in (("a", "0x2b6cff"), ("b", "0xf2f0ea")):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c={c}:s=400x520:d=1", "-frames:v", "1",
+                            str(tmp / f"{name}.png")], check=True)
+        (tmp / "p.html").write_text(STUDIO_PAGE)
+        (tmp / "seek.cjs").write_text(SEEK_HARNESS)
+        r = subprocess.run([e, str(tmp / "seek.cjs"), str(tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", out, out)
+        self.assertEqual(out["errors"], [])
+        for t, mx, share in out["shots"]:  # same time, same picture, whatever was seeked before (3D edges: a hair)
+            self.assertLessEqual(mx, 2, (t, mx, share))
+            self.assertLess(share, 0.001, (t, mx, share))
+        self.assertGreater(min(out["distinct"]), 0.01)
+        self.assertEqual(out["keys"], [2.0, 5.0])  # ui.clicks, then ui.liftEnd
+
+    def test_camera_and_ui_stage_pass_the_audit(self):
+        # A studio-3d camera pushing and tilting a full-frame ui-stage world, audited in the half-size window: the push
+        # is not a lost #fit (NOT FITTED), ui-stage's light and dim layers are not hand-drawn boxes (FLOATING OVERLAY)
+        # and its vignette is decoration that overscans the tilt (EDGE CLIPPED).
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=800x540:d=1", "-frames:v", "1", str(tmp / "app.png")], check=True)
+        (tmp / "p.html").write_text("""<!doctype html><html><head><style>html,body{margin:0;background:#000;overflow:hidden}
+#fit{position:absolute;left:50%;top:50%;width:1920px;height:1080px}#stage{position:relative;width:1920px;height:1080px;overflow:hidden;background:#0f1114}
+.abs{position:absolute}#cam,#far,#ui{inset:0}</style></head><body><div id="fit"><div id="stage"><div id="far" class="abs" data-pitch-layer="bg"></div>
+<div id="cam" class="abs"><div id="ui" class="abs"></div></div></div></div>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script src="ui-stage.js"></script><script>
+const fit = () => document.getElementById("fit").style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`;
+addEventListener("resize", fit); fit();
+const d = Motion.dial("studio-3d");
+Motion.camera("#cam", 0, 3, { push: d.push, pan: d.pan, tilt: d.tilt, planes: [{ sel: "#far", depth: 0.3 }] });
+UIStage.mount(document.getElementById("ui"), { src: "app.png", from: 0, to: 3, size: 0.6, aspect: 800 / 540,
+  cursor: [[0.3, 0.35, 0.8], [0.58, 0.42, 1.6, true]], lift: { at: 2.0, dur: 0.6, rect: [0.5, 0.4, 0.3, 0.2] } });
+window.__render = { width: 1920, height: 1080, fps: 30, out: "o.mp4" }; window.__duration = 3;
+window.__ready = Promise.all([...document.images].map((i) => i.decode().catch(() => {}))).then(() => true);
+window.__seek = (t) => { Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>""")
+        r = subprocess.run([e, str(SCRIPTS / "stills.cjs"), str(tmp / "p.html"), str(tmp / "st"), "0.5", "1.2", "2.3", "--audit", "--json"],
+                           capture_output=True, text=True, timeout=180)
+        report = json.loads(r.stdout.strip().splitlines()[-1])
+        codes = {(f["t"], i["code"], i["detail"][:60]) for f in report["frames"] for i in f["issues"]}
+        self.assertFalse({c for c in codes if c[1] in ("NOT FITTED", "FLOATING OVERLAY", "EDGE CLIPPED")}, codes)
+
+    def test_studio_frames_hold_the_moves(self):
+        # Spot-check the picture itself: before the scan nothing of the title shows, mid-lift the screen is dimmed
+        # and the lifted crop is on top, the stamp is hidden until its time.
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        for name, c in (("a", "0x2b6cff"), ("b", "0xf2f0ea")):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c={c}:s=400x520:d=1", "-frames:v", "1",
+                            str(tmp / f"{name}.png")], check=True)
+        (tmp / "p.html").write_text(STUDIO_PAGE)
+        probe = r"""
+const { app, BrowserWindow } = require("electron");
+const { pathToFileURL } = require("node:url");
+app.commandLine.appendSwitch("force-device-scale-factor", "1");
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 640, height: 360, useContentSize: true, show: false, paintWhenInitiallyHidden: true,
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+  await win.loadURL(pathToFileURL(process.argv[2]).href);
+  const js = (s) => win.webContents.executeJavaScript(s);
+  await js("window.__ready");
+  const at = async (t, expr) => { await js(`window.__seek(${t})`); return js(expr); };
+  const out = {
+    clip0: await at(0.1, "getComputedStyle(document.querySelector('#title')).clipPath"),
+    clipEnd: await at(2.0, "getComputedStyle(document.querySelector('#title')).clipPath"),
+    stampBefore: await at(4.0, "getComputedStyle(document.querySelector('#stamp')).opacity"),
+    stampAfter: await at(5.0, "getComputedStyle(document.querySelector('#stamp')).opacity"),
+    flapMid: await at(1.1, "document.querySelector('#fl').textContent"),
+    flapEnd: await at(3.0, "document.querySelector('#fl').textContent"),
+    num: await at(5.9, "[...document.querySelectorAll('#num > span')].map(s => s.firstChild && s.firstChild.style ? Math.round(-parseFloat(s.firstChild.style.transform.slice(11)) * 100) / 100 : s.textContent).join('|')"),
+    frameA: await at(0.5, "[...document.querySelectorAll('#ui img')].map(i => i.style.visibility).join(',')"),
+    frameB: await at(2.5, "[...document.querySelectorAll('#ui img')].map(i => i.style.visibility).join(',')"),
+  };
+  console.log(JSON.stringify(out));
+  app.quit();
+}).catch((e) => { console.log(JSON.stringify({ fatal: e.message })); app.exit(1); });
+"""
+        (tmp / "probe.cjs").write_text(probe)
+        r = subprocess.run([e, str(tmp / "probe.cjs"), str(tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", out, out)
+        self.assertIn("0%", out["clip0"])  # a zero-width polygon: nothing shows before the scanner
+        self.assertEqual(out["clipEnd"], "none")
+        self.assertEqual((out["stampBefore"], out["stampAfter"]), ("0", "1"))
+        self.assertNotEqual(out["flapMid"], "FLAP 42")
+        self.assertEqual(out["flapEnd"], "FLAP 42")
+        self.assertEqual(out["num"], "1|,|2|8|0| |m|s")  # every digit column landed on 1,280 ms
+        self.assertEqual((out["frameA"], out["frameB"]), ("visible,hidden", "hidden,visible"))
+
+
+
+def uv_probe(test: unittest.TestCase, code: str, timeout: int = 900) -> str:
+    if not shutil.which("uv"):
+        test.skipTest("uv not installed")
+    p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", f"import sys; sys.path.insert(0, {str(SCRIPTS)!r})\n" + code],
+                       capture_output=True, text=True, timeout=timeout)
+    test.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+    return p.stdout
+
+
+RINGING = """
+import numpy as np, compose as c
+N, H = 4096, 1024
+f = np.fft.rfftfreq(N, 1 / c.SR); lo, hi = np.searchsorted(f, [1500, 6000])
+def ringing(x):
+    hit = []
+    for i in range(0, len(x) - N, H):
+        s = np.abs(np.fft.rfft(x[i:i + N] * np.hanning(N))) ** 2
+        around = np.median(np.lib.stride_tricks.sliding_window_view(s[lo - 25:hi + 25], 51), axis=1)
+        pk = (s[lo:hi] > 15 * around) & (s[lo:hi] > s.sum() / 100)
+        hit.append(pk | np.roll(pk, 1) | np.roll(pk, -1))
+    h = np.array(hit)
+    return float((h[:-3] & h[1:-2] & h[2:-1] & h[3:]).any(axis=1).mean())
+"""
+
+SYNTH_TRACK = """
+import numpy as np, wave
+def synth_track(bpm, first, seconds, drop_bar, sr=48000):
+    # clicks on every beat from `first`; from bar `drop_bar` on, a 55 Hz kick under each click (the drop)
+    x = np.zeros(int(seconds * sr)); beat = 60 / bpm; rng = np.random.default_rng(1)
+    for t in np.arange(first, seconds - 0.3, beat):
+        i, n = int(t * sr), int(0.12 * sr); tt = np.arange(n) / sr
+        hit = rng.standard_normal(n) * np.exp(-tt / 0.01) * 0.3
+        if t >= first + drop_bar * 4 * beat - 1e-6:
+            hit += np.sin(2 * np.pi * 55 * tt) * np.exp(-tt / 0.08)
+        x[i:i + n] += hit[: len(x) - i]
+    return x
+def write(path, x, sr=48000):
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(x, -1, 1) * 30000).astype("<i2").tobytes())
+"""
+
+
+class V040MusicTests(unittest.TestCase):
+    """Wave 2: noir-minimal and cinematic-pulse, a distinct minimal-tech, archetype picks, --track, new foley."""
+
+    def test_new_genres_are_distinct(self):
+        # Spectral profile (26 third-ish bands, 40 Hz to 16 kHz) of the first 4 bars after the drop, and a structure
+        # fingerprint: how much of the low end is there, how busy the 2 to 5 kHz transients are, how many 16th steps
+        # carry a kick-band onset. Two seeds, so a distinction isn't one lucky melody.
+        out = uv_probe(self, """
+import numpy as np, compose as c
+G = ["noir-minimal", "cinematic-pulse", "editorial", "kinetic", "minimal-tech"]
+for g, lo_, hi_ in (("noir-minimal", 98, 118), ("cinematic-pulse", 100, 116)):
+    assert c.GENRES[g]["range"] == (lo_, hi_) and lo_ <= c.GENRES[g]["bpm"] <= hi_, g
+assert c.GENRES["editorial"]["bpm"] == 92 and c.GENRES["kinetic"]["bpm"] == 128
+def feats(g, seed):
+    a, cues = c.compose(g, 12, 3, None, "A", None, seed)
+    x = a.mean(1); d = cues["drop"]; m = x[int(d * c.SR): int((d + 4 * cues["bar"]) * c.SR)]
+    S = np.abs(np.fft.rfft(m)); F = np.fft.rfftfreq(len(m), 1 / c.SR)
+    prof = np.array([S[(F >= b) & (F < b * 1.26)].sum() for b in 40 * 1.26 ** np.arange(26)]); prof /= prof.sum()
+    sx = int(cues["beat"] / 4 * c.SR)
+    band = c.fir(c.fir(m, 5000), 2000, high=True); e = np.sqrt((band[: len(band) // sx * sx].reshape(-1, sx) ** 2).mean(1))
+    return prof, S[F < 120].sum() / S.sum(), float((e > e.mean()).mean())
+R = {(g, s): feats(g, s) for g in G for s in (4, 9)}
+worst = {}
+for i, a in enumerate(G):
+    for b in G[i + 1:]:
+        r = max(float(np.corrcoef(R[(a, s)][0], R[(b, t)][0])[0, 1]) for s in (4, 9) for t in (4, 9))
+        worst[(a, b)] = r
+        assert r < 0.9, (a, b, r)
+low = {g: np.mean([R[(g, s)][1] for s in (4, 9)]) for g in G}
+busy = {g: np.mean([R[(g, s)][2] for s in (4, 9)]) for g in G}
+assert low["noir-minimal"] > 1.5 * low["kinetic"] and low["minimal-tech"] > 1.5 * low["kinetic"], low  # sub-led, not stab-led
+assert low["cinematic-pulse"] > low["editorial"], low
+assert busy["noir-minimal"] > busy["kinetic"] and busy["minimal-tech"] > busy["kinetic"], busy  # dry ticking percussion
+print(max(worst.values()))
+""")
+        self.assertLess(float(out.strip().splitlines()[-1]), 0.9)
+
+    def test_minimal_tech_and_kinetic_no_longer_share_a_groove(self):
+        # They both sat on a D-minor four-on-the-floor house groove with chord stabs. Now minimal-tech never plays a
+        # chord pad, a chord stab or a clap (counted directly), and its 300 Hz to 2 kHz band, where claps and stabs
+        # live, stays well under kinetic's (its one-note blip sits there too, so not silent).
+        uv_probe(self, """
+import numpy as np, compose as c
+calls = {}
+for name in ("pad", "clap", "warm"):
+    real = getattr(c, name)
+    def spy(*a, _real=real, _name=name, **k):
+        calls[_name] = calls.get(_name, 0) + 1
+        return _real(*a, **k)
+    setattr(c, name, spy)
+for seed in (1, 5):
+    for v in (0, 1, 2):
+        calls.clear(); c.compose("minimal-tech", 12, 3, None, "D", True, seed, variant=v)
+        assert not calls.get("pad") and not calls.get("clap") and not calls.get("warm"), ("minimal-tech", seed, v, calls)
+        calls.clear(); c.compose("kinetic", 12, 3, None, "D", True, seed, variant=v)
+        assert calls.get("pad") and calls.get("clap") and calls.get("warm"), ("kinetic", seed, v, calls)
+    def mid(g):
+        a, cues = c.compose(g, 12, 3, None, "D", True, seed)
+        x = a.mean(1)[int(cues["drop"] * c.SR):]
+        S = np.abs(np.fft.rfft(x)) ** 2; F = np.fft.rfftfreq(len(x), 1 / c.SR)
+        return S[(F > 300) & (F < 2000)].sum() / S.sum()
+    mt, k = mid("minimal-tech"), mid("kinetic")
+    assert mt < 0.75 * k, (seed, mt, k)
+""")
+
+    def test_every_genre_passes_the_ringing_guard(self):
+        uv_probe(self, RINGING + """
+bad = []
+for g in c.GENRES:
+    for v, seed in ((0, 1), (1, 4), (2, 9), (3, 17)):
+        r = ringing(c.compose(g, 12, 3, None, "A", None, seed, variant=v)[0].mean(axis=1))
+        if r >= 0.1:
+            bad.append((g, v, seed, round(r, 3)))
+assert not bad, bad
+""", timeout=1500)
+
+    def test_archetype_picks_genre_key_and_bpm_from_history(self):
+        uv_probe(self, """
+import re, compose as c
+from pathlib import Path
+doc = (Path(c.__file__).parents[1] / "recipes" / "archetypes.md").read_text()
+names = re.findall(r"^## \\d\\. `([a-z-]+)`", doc, re.M)
+assert names == list(c.ARCHETYPES), names
+for name, block in zip(names, re.split(r"^## \\d\\. ", doc, flags=re.M)[1:]):
+    music = re.search(r"\\*\\*Music:\\*\\* (.+?)\\. \\*\\*Sound", block).group(1)
+    assert re.findall(r"`([a-z-]+)`", music) == c.ARCHETYPES[name], (name, music)
+for name, opts in c.ARCHETYPES.items():
+    p = c.pick(name, "", 3)
+    assert p["genre"] == opts[0] and p == c.pick(name, "", 3), p  # empty history: the first choice; same seed, same pick
+    lo, hi = c.GENRES[p["genre"]].get("range", (c.GENRES[p["genre"]]["bpm"],) * 2)
+    assert lo <= p["bpm"] <= hi and p["key"] in c.NOTE, p
+hist = ("- Music: compose.py noir-minimal seed 3, 108 BPM, D minor\\n- Music: compose.py lofi seed 1, 84 BPM, A major\\n"
+        "- Music: compose.py --genre kinetic seed 2, 128 BPM, E minor\\n")
+assert [u[0] for u in c.history_picks(hist)] == ["noir-minimal", "lofi", "kinetic"]
+for seed in range(12):
+    p = c.pick("fragmented-dark", hist, seed)
+    assert p["genre"] == "minimal-tech" and p["key"] not in ("D", "A", "E") and p["bpm"] != 128, p  # skips what was used
+    q = c.pick("cause-effect", hist, seed)
+    assert q["genre"] == "indie-electro", q
+assert c.pick("physical-mechanism", hist, 1)["genre"] == "cinematic-pulse"  # one choice: used anyway
+""")
+        out = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (out / "history.md").write_text("- Music: compose.py cinematic-pulse seed 1, 112 BPM, A minor\n")
+        r = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / "compose.py"), "--archetype", "physical-mechanism",
+                            "--history", str(out / "history.md"), "--seconds", "6", "--seed", "2", "--out", str(out / "m.wav")],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cues = json.loads((out / "m.cues.json").read_text())
+        self.assertEqual((cues["genre"], cues["archetype"]), ("cinematic-pulse", "physical-mechanism"))
+        self.assertNotEqual(cues["bpm"], 112.0)
+        self.assertNotIn("A ", cues["key"])
+        self.assertIn("history already used cinematic-pulse", r.stdout)
+
+    def test_track_beat_grid_and_drops_on_synthetic_audio(self):
+        uv_probe(self, SYNTH_TRACK + """
+import beatgrid
+for bpm, first, drop_bar in ((120, 0.30, 6), (97, 0.11, 4), (138, 0.42, 8)):
+    g = beatgrid.analyze(synth_track(bpm, first, 30, drop_bar, sr=22050), sr=22050)
+    true_drop = first + drop_bar * 4 * 60 / bpm
+    assert abs(g["bpm"] - bpm) < 0.5, (bpm, g["bpm"])
+    assert abs(g["first"] - first) < 0.03, (bpm, first, g["first"])
+    assert abs(g["drop"] - true_drop) < 0.05, (bpm, true_drop, g["drop"], g["drops"])
+    assert all(abs(((b - first) / (4 * 60 / bpm)) - round((b - first) / (4 * 60 / bpm))) < 0.05 for b in g["bars"][:10]), g["bars"][:4]
+""")
+        if not shutil.which("uv"):
+            return
+        out = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        uv_probe(self, SYNTH_TRACK + f"write({str(out / 'song.wav')!r}, synth_track(120, 0.3, 40, 6))")
+        r = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / "compose.py"), "--track", str(out / "song.wav"),
+                            "--seconds", "10", "--drop-at", "4", "--out", str(out / "music.wav")], capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cues = json.loads((out / "music.cues.json").read_text())
+        self.assertEqual((cues["genre"], cues["source"], cues["first_beat"]), ("track", "song.wav", 0.0))
+        self.assertAlmostEqual(cues["bpm"], 120, delta=0.5)
+        self.assertAlmostEqual(cues["drop"], 4.0, delta=0.01)  # 4 s is a beat at 120 BPM
+        self.assertAlmostEqual(cues["audioFrom"], 0.3 + 6 * 2.0 - 4.0, delta=0.04)  # the true drop minus 4 s
+        self.assertTrue(any(abs(b - cues["drop"]) < 0.01 for b in cues["bars"]), cues["bars"])
+        self.assertAlmostEqual(wav_len(out / "music.wav"), 10.0, delta=0.01)
+        uv_probe(self, f"""
+import numpy as np, wave, json
+w = wave.open({str(out / 'music.wav')!r}); sr = w.getframerate()
+x = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2).mean(1) / 32768
+low = np.convolve(x, np.ones(400) / 400, mode="same")  # crude low-pass: the 55 Hz kick, not the clicks
+rms = lambda a, b: float(np.sqrt((low[int(a * sr):int(b * sr)] ** 2).mean()))
+d = json.load(open({str(out / 'music.cues.json')!r}))["drop"]
+assert rms(d, d + 2) > 5 * rms(d - 2, d), (rms(d, d + 2), rms(d - 2, d))  # the cut puts the real drop at cues.drop
+""")
+
+    def test_mix_takes_a_track_as_the_music_bed(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        s = tmp / "short.json"
+        s.write_text(json.dumps({"end": 6, "lines": [{"t": 0.5, "text": "one two three"}]}))
+        (tmp / "short-vo").mkdir()
+        (tmp / "short-vo" / "00.wav").write_bytes(to_wav(tone(2.0).tobytes()))
+        video = make_video(tmp / "v.mp4", 6, audio=None)
+        (tmp / "bed.wav").write_bytes(to_wav(tone(12.0, 110.0).tobytes()))
+        plain = run_script("mix.py", video, s, "--levels")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn("music", plain.stdout.split("sync")[-1])  # no bed: the voice alone
+        r = run_script("mix.py", video, s, tmp / "o.mp4", "--track", tmp / "bed.wav", "--track-from", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("gap", r.stdout)  # the voice was measured over the track
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0",
+                                    str(tmp / "o.mp4")], capture_output=True, text=True).stdout)
+        self.assertAlmostEqual(dur, 6.0, delta=0.1)  # the 12 s track was cut to the video
+        self.assertNotEqual(run_script("mix.py", video, s, tmp / "o2.mp4", "--track", tmp / "nope.wav").returncode, 0)
+
+
+class V040ArchetypeDocsTests(unittest.TestCase):
+    """Wave 2: the reveal archetypes, the taste questions, the bans and the dial are written down and consistent."""
+
+    def test_archetypes_have_concrete_rules(self):
+        doc = (SK / "recipes" / "archetypes.md").read_text()
+        blocks = re.split(r"^## \d\. ", doc, flags=re.M)[1:]
+        self.assertEqual(len(blocks), 5)
+        for b in blocks:
+            for field in ("**Dial:**", "**Framing:**", "**Pacing:**", "**Polarity:**", "**Transitions:**", "**Signature:**", "**Music:**"):
+                self.assertIn(field, b, b[:40])
+            self.assertRegex(b.split("**Pacing:**")[1].split("\n")[0], r"\d(\.\d)? s", b[:40])  # pacing in real seconds
+        for like in ("Raycast-like", "Figma Motion-like", "Dyson-like", "broadsheet", "notebook"):
+            self.assertIn(like, doc)
+        bans = doc.split("## Hard bans")[1]
+        for ban in ("cyan", "flat full-screen recordings", "40 s", "diagram layout", "debug breadcrumbs", "legal walls"):
+            self.assertIn(ban, bans)
+        self.assertNotIn("—", doc)
+
+    def test_plan_and_design_ask_and_ban(self):
+        plan = (SK / "steps" / "plan.md").read_text()
+        taste = plan.split("## Three taste questions")[1].split("## ")[0]
+        self.assertEqual(len(re.findall(r"^\d\. \*\*", taste, re.M)), 3)
+        for word in ("archetype", "motion intensity", "Palette and polarity", "Signature metaphor or a reference video"):
+            self.assertIn(word, taste)
+        self.assertIn("Taste    ", plan)
+        design = (SK / "steps" / "design.md").read_text()
+        for word in ("cyan cyberpunk grids", "flat full-screen recordings", "40 s or more on one surface", "same diagram layout twice", "debug breadcrumbs"):
+            self.assertIn(word, design)
+        self.assertIn("recipes/archetypes.md", design)
+
+    def test_motion_recipe_matches_the_blocks(self):
+        motion = (SK / "recipes" / "motion.md").read_text()
+        js = (SK / "blocks" / "motion.js").read_text()
+        for level in ("`editorial`", "`kinetic`", "`studio-3d`"):
+            self.assertIn(level, motion.split("## The motion intensity dial")[1].split("## Studio primitives")[0])
+        for move in ("camera", "scan", "flap", "roll", "highlight", "context", "layers", "sweep", "stamp", "packets", "beam", "threads", "shimmer", "waveform"):
+            self.assertIn(f"`{move}(", motion)
+            self.assertRegex(js, rf"\n    {move}\(", move)
+        self.assertIn("UIStage.mount", motion)
+        sfx = json.loads((SK / "assets" / "sfx" / "index.json").read_text())
+        rows = [r for r in motion.split("## Studio primitives")[1].split("## Principles")[0].splitlines() if r.startswith("| `")]
+        for row in rows:  # the Sound column names only real sound effects
+            for name in re.findall(r"`([a-z]+-[a-z]+)`", row.rstrip(" |").rsplit("|", 1)[1]):
+                self.assertIn(name, sfx, name)
+        music = (SK / "recipes" / "music.md").read_text()
+        for word in ("`noir-minimal`", "`cinematic-pulse`", "--track", "--archetype", "1.5 kHz"):
+            self.assertIn(word, music)
 
 
 if __name__ == "__main__":

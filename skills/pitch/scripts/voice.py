@@ -27,10 +27,11 @@ Commands:
                                 list are asked locally / with one list request
   try "<text>" [--provider P] [--voice V] [--style S] [--model M] [--yes]
                                 voice one sample line into the project's scratch folder (setup.py --work-dir) to compare voices
-                                (Gemini: 1 request from the daily budget; ElevenLabs: paid, needs --yes)
+                                (Gemini: 1 request from the daily budget; ElevenLabs: paid, needs --yes). Samples are
+                                cached in the state folder: the same provider, voice, style, model and text again sends nothing
   speak <script.json>           voice every line that changed (whole script in as few requests as possible)
   redo <script.json> <n>        voice line n again
-  split <script.json> <take>    offline: cut an existing whole-script take into lines at the pauses
+  split <script.json> <take>    offline: cut an existing whole-script take into lines (Whisper's word times, else the pauses)
   note <model> <n>              record Gemini requests made elsewhere today
   models                        one Gemini models.list request; drops model ids this key doesn't offer
 
@@ -46,8 +47,16 @@ script.json: {"voice": "Kore", "style": "calm, warm, unhurried", "end": 21.96, "
   "voice" is a voice name for the chosen provider (empty = the provider's default). ElevenLabs takes an archetype
   name from --list-voices or any raw voice id.
 Clips land next to it in <script stem>-vo/: NN.wav per line, meta.json. When the provider returns timing
-(VoiceStudio, ElevenLabs), meta.json also holds each word's start and end inside its clip, for synced captions
-(captions.py; providers without timing get estimated word times there).
+(VoiceStudio, ElevenLabs) or local Whisper is installed, meta.json also holds each word's start and end inside its
+clip, for synced captions (captions.py; without them captions estimate word times).
+Local Whisper (faster-whisper, or the openai-whisper `whisper` command; found automatically, PITCH_WHISPER=off turns it
+off): a whole-script take (Gemini, or a provider whose timing doesn't match) is transcribed with word times on this
+machine and cut in the silence between the last word of a line and the first word of the next, so a phrase or a
+one-word opener ("On", "Shiori.") never lands in the wrong clip. Model: PITCH_WHISPER_MODEL, else the smallest one
+already downloaded, else base (downloaded once). Without Whisper the pause splitter is used.
+Model uniformity: meta.json records the model of every line. When lines end up on different models (a Gemini
+fallback after the daily cap, a redo on another model) it warns loudly; `speak <script> --model M` then re-voices
+every line on M in one take, so the timbre matches. gate.py fails a voiced video with mixed models.
 Keys (GEMINI_API_KEY, ELEVENLABS_API_KEY, VOICESTUDIO_API_KEY) come from, in order: the process environment, the
 user-global file $XDG_CONFIG_HOME/pitch/.env (else ~/.config/pitch/.env, or %APPDATA%\\pitch\\.env on Windows), then
 ./.env in the current folder (read only, never written), then the skill's own .env. Plain KEY=VALUE lines, parsed here
@@ -58,7 +67,9 @@ Keys are never printed; only --set-key writes one, only to the user-global file.
 from __future__ import annotations
 
 import base64
+import collections
 import datetime as dt
+import difflib
 import getpass
 import hashlib
 import io
@@ -478,6 +489,133 @@ def split_by_pauses(take: Path, texts: list[str], out: Path, first: int = 0) -> 
 
 
 WORDS: dict[int, list] = {}  # line index -> [[word, start, end], ...] in seconds from the clip's start
+WHISPER_SIZES = ("tiny", "base", "small", "medium", "large")
+
+
+def whisper_backend() -> str | None:
+    """'faster-whisper' or 'whisper' (the openai-whisper command) when installed, else None. PITCH_WHISPER=off: None."""
+    if os.environ.get("PITCH_WHISPER", "").lower() in ("0", "off", "no", "false"):
+        return None
+    try:
+        import faster_whisper  # noqa: F401
+        return "faster-whisper"
+    except ImportError:
+        return "whisper" if shutil.which("whisper") else None
+
+
+def whisper_model(backend: str) -> str:
+    """PITCH_WHISPER_MODEL, else the smallest model already downloaded (no network), else base."""
+    if m := os.environ.get("PITCH_WHISPER_MODEL"):
+        return m
+    cache = Path.home() / ".cache"
+    have = sorted(p.stem for p in (cache / "whisper").glob("*.pt")) if backend == "whisper" else \
+        sorted(p.name.split("faster-whisper-")[-1] for p in (cache / "huggingface" / "hub").glob("models--*faster-whisper-*"))
+    return next((h for m in WHISPER_SIZES for h in have if h == m or h.startswith((m + ".", m + "-"))), "base")
+
+
+def parse_whisper_json(j: dict) -> list[tuple[str, float, float]]:
+    """Word times from openai-whisper's --output_format json with --word_timestamps True."""
+    return [(w["word"].strip(), float(w["start"]), float(w["end"]))
+            for seg in j.get("segments", []) for w in seg.get("words", []) if w.get("word", "").strip()]
+
+
+def whisper_words(take: Path, prompt: str = "") -> list[tuple[str, float, float]] | None:
+    """[(word, start, end)] in seconds of the take, transcribed on this machine; None without Whisper or on failure."""
+    backend = whisper_backend()
+    if not backend:
+        return None
+    model = whisper_model(backend)
+    print(f"  aligning the take with local Whisper ({backend}, {model}); nothing leaves this machine", flush=True)
+    hint = prompt[:800] or None  # the script's own spelling helps it with names and jargon
+    try:
+        if backend == "faster-whisper":
+            from faster_whisper import WhisperModel
+            segs, _ = WhisperModel(model, device="cpu", compute_type="int8").transcribe(str(take), word_timestamps=True, initial_prompt=hint)
+            return [(w.word.strip(), float(w.start), float(w.end)) for seg in segs for w in (seg.words or []) if w.word.strip()]
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["whisper", str(take), "--model", model, "--word_timestamps", "True", "--output_format", "json",
+                            "--output_dir", tmp, "--fp16", "False", "--verbose", "False", *(["--initial_prompt", hint] if hint else [])],
+                           capture_output=True, check=True, timeout=1800)
+            return parse_whisper_json(json.loads((Path(tmp) / f"{take.stem}.json").read_text()))
+    except Exception as e:  # an optional stage: any failure hands over to the pause splitter
+        print(f"  Whisper failed ({type(e).__name__}: {str(e)[:120]}); cutting at the pauses instead")
+        return None
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[^\w]", "", w.lower())
+
+
+def align_words(words: list[tuple[str, float, float]], texts: list[str]) -> list[tuple[int, int]] | None:
+    """Each line's (first, last) index into Whisper's words, or None when the transcript doesn't match the script
+    (under 60% of the script's words heard, a line with no word heard, or lines out of order). Words Whisper heard
+    between two lines that match neither go to the side of the longest silence between them."""
+    script = [(i, _norm(w)) for i, t in enumerate(texts) for w in t.split()]
+    sm = difflib.SequenceMatcher(None, [w for _, w in script], [_norm(w) for w, _, _ in words], autojunk=False)
+    line_of = {b + k: script[a + k][0] for a, b, size in sm.get_matching_blocks() for k in range(size)}
+    if len(line_of) < 0.6 * len(script) or set(line_of.values()) != set(range(len(texts))):
+        return None
+    bounds = [[min(j for j, ln in line_of.items() if ln == i), max(j for j, ln in line_of.items() if ln == i)] for i in range(len(texts))]
+    if any(bounds[i][0] <= bounds[i - 1][1] for i in range(1, len(bounds))):
+        return None
+    gap = lambda k: words[k + 1][1] - words[k][2]  # silence after word k
+    for i in range(len(bounds) - 1):
+        k = max(range(bounds[i][1], bounds[i + 1][0]), key=gap)
+        bounds[i][1], bounds[i + 1][0] = k, k + 1
+    while bounds[0][0] > 0 and gap(bounds[0][0] - 1) < 0.6:  # a misheard first word still belongs to the first line
+        bounds[0][0] -= 1
+    while bounds[-1][1] < len(words) - 1 and gap(bounds[-1][1]) < 0.6:
+        bounds[-1][1] += 1
+    return [tuple(b) for b in bounds]
+
+
+def split_by_words(take: Path, texts: list[str], words: list[tuple[str, float, float]], out: Path, first: int = 0) -> list[str] | None:
+    """Cut at Whisper's word boundaries (each line from its first word's start to its last word's end, padded, never past
+    the middle of the silence to the next line) and keep each script word's time in WORDS. None if they don't align."""
+    bounds = align_words(words, texts)
+    if bounds is None:
+        return None
+    total, warns = wav_len(take), []
+    mids = [(words[bounds[i][1]][2] + words[bounds[i + 1][0]][1]) / 2 for i in range(len(bounds) - 1)]
+    for i, (t, (f, l)) in enumerate(zip(texts, bounds)):
+        a = max(words[f][1] - 0.05, mids[i - 1] if i else 0.0)
+        b = min(words[l][2] + 0.1, mids[i] if i < len(mids) else total)
+        if w := _cut_check(take, a, b, t, out / f"{first + i:02d}.wav"):
+            warns.append(w)
+        # Script words (what captions show) timed by the heard words they match; the rest share the time around them.
+        toks, heard = t.split(), [_norm(w) for w, _, _ in words[f:l + 1]]
+        times: list = [None] * len(toks)
+        for x, y, size in difflib.SequenceMatcher(None, [_norm(w) for w in toks], heard, autojunk=False).get_matching_blocks():
+            for k in range(size):
+                times[x + k] = words[f + y + k][1:]
+        k = 0
+        while k < len(toks):
+            if times[k] is not None:
+                k += 1
+                continue
+            j = next((j for j in range(k, len(toks)) if times[j] is not None), len(toks))
+            lo, hi = times[k - 1][1] if k else max(a, words[f][1]), times[j][0] if j < len(toks) else min(b, words[l][2])
+            step = max(hi - lo, 0.0) / (j - k)
+            for m in range(k, j):
+                times[m] = (lo + step * (m - k), lo + step * (m - k + 1))
+            k = j
+        zero = max(0.0, a - 0.03)  # cut() starts each clip 30 ms before a
+        WORDS[first + i] = [[w, round(s - zero, 3), round(e - zero, 3)] for w, (s, e) in zip(toks, times)]
+    return warns
+
+
+def split_take(take: Path, texts: list[str], out: Path, first: int = 0) -> list[str]:
+    """Cut a whole take into lines: at Whisper's word boundaries when local Whisper is installed, else at the pauses."""
+    words = whisper_words(take, " ".join(texts))
+    if words:
+        warns = split_by_words(take, texts, words, out, first)
+        if warns is not None:
+            return warns
+        print("  Whisper's transcript doesn't match the script closely enough; cutting at the pauses instead")
+    if len(texts) == 1:
+        trim_edges(take, out / f"{first:02d}.wav")
+        return []
+    return split_by_pauses(take, texts, out, first)
 
 
 def split_by_alignment(take: Path, texts: list[str], joined: str, al: dict, out: Path, first: int = 0) -> list[str]:
@@ -485,7 +623,7 @@ def split_by_alignment(take: Path, texts: list[str], joined: str, al: dict, out:
     Falls back to pauses (no word times) if the alignment doesn't match the text."""
     chars, st, en = al.get("characters", []), al.get("character_start_times_seconds", []), al.get("character_end_times_seconds", [])
     if "".join(chars) != joined or len(st) != len(chars):
-        return split_by_pauses(take, texts, out, first)
+        return split_take(take, texts, out, first)
     warns, pos = [], 0
     for i, t in enumerate(texts):
         s = joined.index(t, pos)
@@ -731,10 +869,7 @@ class Gemini:
         self.prefer = model  # keep one model per video so the voice stays the same
         take = out / f"take-{first:02d}.wav"
         take.write_bytes(data)
-        if len(texts) == 1:
-            trim_edges(take, out / f"{first:02d}.wav")
-            return [], model
-        return split_by_pauses(take, texts, out, first), model
+        return split_take(take, texts, out, first), model
 
 
 def until_reset() -> str:
@@ -919,17 +1054,22 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
     p = pick(provider or sc.get("provider"))
     meta_p = out / "meta.json"
     meta = json.loads(meta_p.read_text()) if meta_p.exists() else {"lines": []}
-    same = (meta.get("voice") == voice and meta.get("provider") == p.name and meta.get("style", "") == style
-            and (not model or meta.get("model") == model))
+    # The model of every line (older meta.json files have one model for the whole script).
+    models = meta.get("models") or ({str(i): meta["model"] for i in range(len(meta["lines"]))} if meta.get("model") else {})
+    same = meta.get("voice") == voice and meta.get("provider") == p.name and meta.get("style", "") == style
     cached = {i for i, t in enumerate(texts)
               if same and i < len(meta["lines"]) and meta["lines"][i] == t and (out / f"{i:02d}.wav").exists()}
+    if model and only is None and any(models.get(str(i)) != model for i in cached):
+        cached = set()  # a uniform re-voice: every line on this model, in as few takes as the limit allows
+        print(f"re-voicing every line on {model}, so the whole video has one timbre")
     todo = [only] if only is not None else [i for i in range(len(texts)) if i not in cached]
     if not todo:
         print("all lines cached, nothing sent")
         report(sc, out)
         return
-    if isinstance(p, Gemini):
-        p.prefer = meta.get("model")
+    if isinstance(p, Gemini):  # stay on the model most lines already use
+        kept = [m for k, m in models.items() if int(k) < len(texts) and int(k) not in todo]
+        p.prefer = collections.Counter(kept).most_common(1)[0][0] if kept else meta.get("model")
     configure(p, style, model)
     # Consecutive runs of lines to voice; each run goes as few requests as its provider's size limit allows.
     runs, cur = [], []
@@ -953,12 +1093,31 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
         words.pop(i, None)
     for g in groups:
         warns, model = p.voice_take([texts[i] for i in g], voice, out, g[0])
+        models.update({str(i): model for i in g})
         for w in warns:
             print("  WARNING " + w)
     words.update(WORDS)
-    meta.update(voice=voice, style=style, provider=p.name, model=model, lines=texts, words={str(k): v for k, v in sorted(words.items())})
+    models = {k: m for k, m in models.items() if int(k) < len(texts)}
+    meta.update(voice=voice, style=style, provider=p.name, model=model, models=dict(sorted(models.items(), key=lambda kv: int(kv[0]))),
+                lines=texts, words={str(k): v for k, v in sorted(words.items())})
     meta_p.write_text(json.dumps(meta, indent=1))
     report(sc, out)
+    if warn := mixed_models(models, model):
+        print(warn.replace("<script>", str(path)))
+
+
+def mixed_models(models: dict[str, str], latest: str | None = None) -> str:
+    """A loud warning when the lines of one video were voiced on different models (the timbre changes), else "".
+    The fix it offers is the model used last (after a fallback, the one that still has budget)."""
+    by = collections.defaultdict(list)
+    for k, m in sorted(models.items(), key=lambda kv: int(kv[0])):
+        by[m].append(k)
+    if len(by) < 2:
+        return ""
+    last = latest if latest in by else models[max(models, key=int)]
+    return ("WARNING MIXED VOICE MODELS: " + "; ".join(f"lines {', '.join(ks)} on {m}" for m, ks in by.items()) +
+            ". The voice will sound different between them. Re-voice every line on one model (one take, about 1 request):\n"
+            f"  python3 voice.py speak <script> --model {last}")
 
 
 def take_opt(args: list[str], name: str) -> str | None:
@@ -975,8 +1134,9 @@ def take_opt(args: list[str], name: str) -> str | None:
 def list_voices(p) -> None:
     if p.name == "gemini":
         print("Gemini 3.8 TTS prebuilt voices (--voice NAME; add --style \"<delivery direction>\"):")
+        heard = {f.name.split("-")[1] for f in (STATE / "voice-samples").glob("gemini-*.wav")}
         for name, (tag, role) in GEMINI_VOICES.items():
-            print(f"  {name:14s} {tag:14s} {role}")
+            print(f"  {name:14s} {tag:14s} {role}" + ("  (sample cached: try replays it free)" if name in heard else ""))
         print("Any other id (Extended Voice Library, custom voice_... / voicekey_...) is sent as voiceConfig.voice.")
         return
     if p.name == "elevenlabs":
@@ -1023,20 +1183,31 @@ def main() -> None:
         list_voices(PROVIDERS[provider]() if provider else pick(None))
         return
     if cmd == "try":
-        p = pick(provider)
+        p = PROVIDERS[provider]() if provider in PROVIDERS else pick(provider)  # a named one: its cache works without budget
         text = args[1] if len(args) > 1 else "This is how this voice sounds in your demo video."
         v = voice if voice is not None else CONFIG["voice"].get(p.name, {}).get("voice", "")
         configure(p, style or "", model)
+        out = work_dir(Path.cwd()) / "voice-tries"
+        out.mkdir(exist_ok=True)
+        dst = out / f"{p.name}-{re.sub(r'[^A-Za-z0-9_.-]', '_', v or 'default')}.wav"
+        key = hashlib.sha256(json.dumps([p.name, v, style or "", model or "", text]).encode()).hexdigest()[:12]
+        sample = STATE / "voice-samples" / f"{dst.stem}-{key}.wav"
+        if sample.exists():  # picked before: replay it, no request
+            shutil.copy(sample, dst)
+            print(f"wrote {dst} ({wav_len(dst):.1f} s) from the cached sample, nothing sent")
+            return
+        if why := p.available():
+            sys.exit(f"{p.name}: {why}")
         if p.budgeted and p.left() < 1:
             sys.exit(f"no Gemini budget left today; resets in {until_reset()}")
         paid_gate(p, [text], yes)
-        out = work_dir(Path.cwd()) / "voice-tries"
-        out.mkdir(exist_ok=True)
+        os.environ["PITCH_WHISPER"] = "off"  # a sample needs no word times
         with tempfile.TemporaryDirectory() as tmp:
             p.voice_take([text], v, Path(tmp), 0)
-            dst = out / f"{p.name}-{re.sub(r'[^A-Za-z0-9_.-]', '_', v or 'default')}.wav"
             shutil.copy(Path(tmp) / "00.wav", dst)
-        print(f"wrote {dst} ({wav_len(dst):.1f} s)")
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(dst, sample)
+        print(f"wrote {dst} ({wav_len(dst):.1f} s); cached, so trying it again sends nothing")
         return
     if cmd == "status":
         guide = {
@@ -1075,7 +1246,12 @@ def main() -> None:
         speak(Path(args[1]), provider, int(args[2]), yes, voice, style, model)
     elif cmd == "split":
         sc, out = load_script(Path(args[1]))
-        warns = split_by_pauses(Path(args[2]), spoken(sc), out)
+        warns = split_take(Path(args[2]), spoken(sc), out)
+        if WORDS:  # keep Whisper's word times for captions
+            meta_p = out / "meta.json"
+            meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
+            meta.update(lines=spoken(sc), words={str(k): v for k, v in sorted(WORDS.items())})
+            meta_p.write_text(json.dumps(meta, indent=1))
         print("\n".join(warns) or "split ok")
         report(sc, out)
     elif cmd == "note":

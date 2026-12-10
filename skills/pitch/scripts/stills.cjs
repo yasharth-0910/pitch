@@ -10,15 +10,20 @@
 //   LOW CONTRAST (washed out: darkest and brightest 0.5% of pixels are too close. Thin bright text on dark passes),
 //   EDGE CLIPPED (text, badge, card or window running off the frame; data-pitch-bleed="true" marks intended bleed),
 //   TEXT OVERFLOW (text cut off inside an overflow hidden/clip/scroll/auto box),
-//   UNDERSIZED HERO (content spans under 18% of the frame; data-pitch-minimal="true" for a sparse punchline),
+//   UNDERSIZED HERO (content spans under 18% of the frame; a centered hero on dark negative space may go down to 6%;
+//     data-pitch-minimal="true" for a sparse punchline),
 //   OVERLAP (two foreground things covering each other, such as a counter over a card or a bottom bar over the UI;
 //     data-pitch-overlap="ok" for things meant to sit on top, data-pitch-layer="bg" for backdrops and decoration),
 //   FLOATING OVERLAY (a hand-placed line, ring or translucent box over a screenshot: mark the live page with
 //     capture.cjs --highlight/--strike/--underline instead, or data-pitch-overlay="ok"),
-//   DEAD BAND (a screenshot frame with one flat, empty band over 45% of the frame on a side; data-pitch-minimal="true"),
+//   DEAD BAND (a screenshot frame with one flat, empty band over 45% of the frame on a side; data-pitch-minimal="true".
+//     Dark bands of about the same size on opposite sides are a centered composition, not a dead band),
 //   NOT FITTED (the stage is laid out at full size, not scaled into the window: the page lost the template's #fit).
 // Advisory (exit 0, fix or explain): NEAR EMPTY, SAME LAYOUT (as the scene before), PURPLE GLOW (the default AI SaaS
-// look), SAME PACING (every scene gap within 0.15 s). --json prints only the report as one JSON line.
+// look), SAME PACING (every scene gap within 0.15 s), DEAD HOLD (frames sampled 0.5 s apart inside the beat barely
+// change for over 1.2 s: it plays as a frozen slide), REPEATED LAYOUT (the same arrangement of 3+ boxes in 3 or more
+// scenes), DEBUG CHROME (a breadcrumb like "real app · ..." left in the frame), LEGAL TEXT (multi-line fine print in
+// a beat before the last). --json prints only the report as one JSON line.
 require("./help.cjs")(__filename);
 const { app, BrowserWindow } = require("electron");
 const { execFileSync } = require("node:child_process");
@@ -28,6 +33,7 @@ const { pathToFileURL } = require("node:url");
 const FONTCHECK = require("./fontcheck.cjs");
 const DOMCHECK = require("./domcheck.cjs");
 const FITCHECK = require("./fitcheck.cjs");
+const MOTION = require("./motioncheck.cjs");
 const srgbPNG = require("./srgb.cjs");
 
 const [target, outDir, ...times] = process.argv.slice(2).filter((a) => !a.startsWith("--") && !a.endsWith(".cjs") && a !== ".");
@@ -67,7 +73,10 @@ function deadBand(Y) {
   const fwd = [...Array(32).keys()], back = [...fwd].reverse();
   const sides = { top: run(row, fwd), bottom: run(row, back), left: run(col, fwd), right: run(col, back) };
   const [side, share] = Object.entries(sides).sort((a, b) => b[1] - a[1])[0];
-  return { side, share };
+  // A dark band matched on the opposite side frames a centered hero (Raycast, Apple): negative space, not a bad crop.
+  const opposite = sides[{ top: "bottom", bottom: "top", left: "right", right: "left" }[side]];
+  const edge = { top: row(0), bottom: row(31), left: col(0), right: col(31) }[side];
+  return { side, share, framed: opposite >= share * 0.6 && edge.reduce((a, b) => a + b, 0) / 32 < 60 };
 }
 function audit(shots, zero) {
   const frames = [], lines = [];
@@ -83,15 +92,26 @@ function audit(shots, zero) {
   const z = analyze(zero), first = { t: 0, file: path.basename(zero), issues: [] };
   if (z.edges < 0.004 && z.contrast < 0.25) { add(first, "BLANK FRAME 0", true); }
   row("frame 0", first, `edges ${z.edges.toFixed(3)}`);
-  for (const { file, t, dom } of shots) {
+  const layouts = new Map();
+  for (const [k, { file, t, dom, still }] of shots.entries()) {
     const a = analyze(file), { Y, n, violet, edges } = a, contrast = dom.minimal ? a.sparse : a.contrast, frame = { t, file: path.basename(file), issues: [] };
     if (contrast < 0.25) add(frame, "LOW CONTRAST", true);
     if (edges < 0.004 && contrast < 0.25 && !dom.minimal) add(frame, "NEAR EMPTY", false);
     if (violet / n > 0.35) add(frame, "PURPLE GLOW", false);
     if (prev && Y.reduce((s, v, k) => s + Math.abs(v - prev[k]), 0) / (n * 255) < 0.035) add(frame, "SAME LAYOUT as the scene before", false);
+    const dark = Float64Array.from(Y).sort()[n >> 1] < 60, { share, centered } = dom.hero;
+    if (!dom.minimal && share < 0.18 && !(centered && dark && share >= 0.06))
+      add(frame, "UNDERSIZED HERO", true, `content covers ${Math.round(share * 100)}% of the frame (18% or more, 6% for a centered hero on dark space, or mark it data-pitch-minimal)`);
+    if (still > MOTION.LIMIT) add(frame, "DEAD HOLD", false, `${still.toFixed(1)} s with almost no pixel change from t=${t}: keep something alive (a slow push, a cursor, a counter, a drift)`);
+    if (dom.layout) {
+      const seen = [...(layouts.get(dom.layout) || []), t];
+      layouts.set(dom.layout, seen);
+      if (seen.length >= 3) add(frame, "REPEATED LAYOUT", false, `the same arrangement of boxes as t=${seen.slice(0, -1).join(", t=")}: vary the composition`);
+    }
+    for (const d of dom.advice) if (d.code !== "LEGAL TEXT" || k < shots.length - 1) add(frame, d.code, false, d.detail);
     if (dom.shot && !dom.minimal) {
       const band = deadBand(Y);
-      if (band.share > 0.45) add(frame, "DEAD BAND", true, `${Math.round(band.share * 100)}% of the frame is empty on the ${band.side} of the screenshot: crop the shot to the component (capture.cjs --selector) and size it to the frame`);
+      if (band.share > 0.45 && !band.framed) add(frame, "DEAD BAND", true, `${Math.round(band.share * 100)}% of the frame is empty on the ${band.side} of the screenshot: crop the shot to the component (capture.cjs --selector) and size it to the frame`);
     }
     for (const d of dom.found) add(frame, d.code, true, d.detail);
     prev = Y;
@@ -119,9 +139,12 @@ app.whenReady().then(async () => {
   const { width: W, height: H } = await js("window.__render");
   win.setContentSize(W / 2, H / 2);
   await new Promise((r) => setTimeout(r, 600));
-  log("duration", await js("window.__duration"));
+  const duration = await js("window.__duration");
+  log("duration", duration);
   const dom = new Map(); // the DOM check of each still, taken while the page still shows that time
-  const shot = async (t) => {
+  const still = new Map(); // seconds without motion inside each audited beat
+  const small = async () => (await win.webContents.capturePage()).resize({ width: 64 }).toBitmap();
+  const shot = async (t, beat = false, next = null) => {
     await js(`window.__seek(${Number(t)})`);
     await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"); // let a busy page finish painting this frame
     await fontcheck();
@@ -130,13 +153,22 @@ app.whenReady().then(async () => {
       if (fit) d.found.push({ code: "NOT FITTED", detail: fit });
       dom.set(t, d);
     }
-    const f = path.join(outDir, `s-${t}.png`);
-    fs.writeFileSync(f, srgbPNG(await win.webContents.capturePage()));
+    const f = path.join(outDir, `s-${t}.png`), img = await win.webContents.capturePage();
+    fs.writeFileSync(f, srgbPNG(img));
+    if (auditing && beat) { // after the still, so every seek still goes forward
+      const samples = [{ t: Number(t), px: img.resize({ width: 64 }).toBitmap() }];
+      for (const u of MOTION.times(Number(t), next, duration).slice(1)) {
+        await js(`window.__seek(${u})`);
+        await js("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+        samples.push({ t: u, px: await small() });
+      }
+      still.set(t, MOTION.stillFor(samples));
+    }
     return f;
   };
   const files = [];
   const zero = auditing && !times.some((t) => Number(t) === 0) ? await shot(0) : null; // first, so seeks stay forward; not on the sheet
-  for (const t of times) files.push(await shot(t));
+  for (const [k, t] of times.entries()) files.push(await shot(t, true, k + 1 < times.length ? Number(times[k + 1]) : null));
   for (const f of missing) log(`FONT FALLBACK: "${f}" is not available, so that text uses a fallback font`);
   const vertical = H > W;
   const band = vertical
@@ -154,7 +186,7 @@ app.whenReady().then(async () => {
     "-frames:v", "1", path.join(outDir, "sheet.png")]);
   log("wrote " + path.join(outDir, "sheet.png") + ", left to right, top to bottom: " + times.map((t) => t + " s").join(", "));
   if (!auditing) return app.quit();
-  const { report, lines } = audit(files.map((file, i) => ({ file, t: Number(times[i]), dom: dom.get(times[i]) })), zero || files[0]);
+  const { report, lines } = audit(files.map((file, i) => ({ file, t: Number(times[i]), dom: dom.get(times[i]), still: still.get(times[i]) || 0 })), zero || files[0]);
   const full = { ...report, page: /^http/.test(url) ? url : path.resolve(target), fonts_missing: [...missing] };
   fs.writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(full, null, 1));
   process.stdout.write((asJson ? JSON.stringify(full) : lines.join("\n")) + "\n", () => app.exit(report.ok ? 0 : 1));

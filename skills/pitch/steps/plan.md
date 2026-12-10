@@ -25,14 +25,25 @@ Probe quietly first (the pre-flight in `SKILL.md`). Interrupt before planning on
 
 If the current folder has no project or git root, ask once for the project path instead of searching around for it.
 
+## Three taste questions (ask them with the plan card, once)
+
+Ask all three together, each with your recommended answer from the project's domain, the user's words and the history, so "go" accepts all three:
+
+1. **Reveal archetype and motion intensity:** one of `fragmented-dark`, `cause-effect`, `physical-mechanism`, `editorial-broadsheet`, `lab-notebook` (`recipes/archetypes.md`), and the dial `editorial`, `kinetic` or `studio-3d` (`recipes/motion.md`).
+2. **Palette and polarity:** the project's colors in the three roles, and where the surface flips (dark to light, paper to ink). Never 40 s or more on one surface.
+3. **Signature metaphor or a reference video:** the one object or move that carries the idea (a gate, a filter, a scanner, a press), or a `--ref` video whose feel to borrow.
+
+The answers fill the `Taste` row. Music follows from the archetype (`compose.py --archetype`) unless the user names a genre or brings a track.
+
 ## The plan card (show it before building)
 
-Six lines plus the hooks, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
+Seven lines plus the hooks, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
 
 ```
 Format   short 20 s + demo 90 s · effort standard · motion bold
+Taste    fragmented-dark · studio-3d · ink to paper at the reveal · signature: the scanner bar
 Look     terminal-noir · accent #39ff88 (from tailwind.config.js) · logo public/logo.svg
-Sound    breakbeat seed 12 variant 3 · sfx on the slams
+Sound    noir-minimal 108 BPM D minor (--archetype fragmented-dark) seed 12 · sfx on the scans
 Voice    Gemini Algenib "low, dry, quick" (ready)
 Proof    1) `tool convert sample.md` output  2) the diff it writes  3) README benchmark, with its caveat
 Say      go · faster · calmer · music only · elevenlabs · max effort · use ./ref.mp4 · other look
@@ -90,14 +101,17 @@ If there is a reference (`$WORK/ref/ref-style.json`), pace from it: use its aver
 ## Voice scripts
 
 - **Pace:** `short` about 2.5 words a second, at most 60 words; `demo` about 2.3 words a second.
-- **Timing:** one line per scene. Start times at this point are a rough order, not the cut.
+- **Timing:** start times at this point are a rough order, not the cut. Edit like film, not like slides: a line may run over several quick cuts (an L-cut, where the voice carries on over the next shots, or a J-cut, where it starts under the shot before), and a scene may have no line at all (a 2 to 4 s motion showcase). Mark both, so `mix.py` checks what you meant:
+  - a line over several scenes: `"scene_span": ["proof-a", "proof-c"]` (or `"scenes": [...]`); it must start in the first and end in the last;
+  - an intended quiet beat: `"visual_hold": true` (or `"hold": true`) on the scene, or `"visual_holds": [[from, to]]` in the script. It doesn't count as dead air.
 - **Content:** the voice says what the screen shows, never the caption word for word. In a `short` the captions must carry the message alone, for people watching muted.
 - **Saved as** `$WORK/<type>.json`:
   ```json
   {"voice": "", "end": 22.0,
-   "scenes": [{"id": "hook", "start": 0, "end": 4.0}, {"id": "proof", "start": 4.0, "end": 12.0}],
+   "scenes": [{"id": "hook", "start": 0, "end": 4.0}, {"id": "proof-a", "start": 4.0, "end": 6.2},
+              {"id": "proof-b", "start": 6.2, "end": 8.4}, {"id": "showcase", "start": 8.4, "end": 11.4, "visual_hold": true}],
    "holds": [],
-   "lines": [{"t": 0.3, "scene": "hook", "text": "..."}]}
+   "lines": [{"t": 0.3, "scene": "hook", "text": "..."}, {"t": 4.2, "scene_span": ["proof-a", "proof-b"], "text": "..."}]}
   ```
 
 ## Audio first (every voiced video: `short`, `teaser` or `demo`)
@@ -108,7 +122,7 @@ Do these in order, before any scene is built:
 3. **Lock the scenes around those lengths.** Each scene is: 0.2 to 0.6 s of breath, the clip, at least 0.3 s of tail, then rounded up to the next beat (`beatgrid.py` for a track, `60 / bpm` for a composed one). Write `scenes`, each line's `t` and `scene`, and `end` into the script. Compose the music to that total length.
 4. **Then** design, build and render to those boundaries.
 
-Never estimate voice lengths and squeeze the audio into pre-cut scenes. `mix.py` fails the mix when a line starts before its scene, spills past it, overlaps another, or leaves more than 3.5 s of quiet. A musical break you mean to keep goes in `"holds": [[from, to]]`. Spoken length varies a lot by provider; the system voice runs long.
+Never estimate voice lengths and squeeze the audio into pre-cut scenes. `mix.py` fails the mix when a line starts before its scene, spills past it, overlaps another, or leaves more than 3.5 s of quiet. A musical break or visual showcase you mean to keep goes in `"holds": [[from, to]]` or on its scene as `"visual_hold": true`; a line that bridges cuts gets `"scene_span"`. Spoken length varies a lot by provider; the system voice runs long.
 
 At effort `standard` and up, show the user the hooks and the shot list with the plan card. At `max`, offer 2 or 3 hooks to pick from.
 

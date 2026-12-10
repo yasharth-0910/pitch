@@ -29,7 +29,7 @@ If only the system voice is available, follow the Voice row rules in `steps/plan
 
 Keys live in the user-global file `~/.config/pitch/.env` (`$XDG_CONFIG_HOME/pitch/.env` if set, `%APPDATA%\\pitch\\.env` on Windows), or the shell environment. `voice.py --init-env` creates the file and `voice.py --set-key gemini|elevenlabs` saves a key into it (the user runs it, the key is not shown). A `./.env` in the project is read as a fallback and never written. Order: environment, the user-global file, `./.env`, an old skill `.env`. `--probe` says which one each key came from. **Never ask for a key in chat** (if one gets pasted anyway, see `steps/plan.md`). `setup.py --voice NAME` saves their choice. If no one can be asked, use the system voice and say so in the report.
 
-**To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `$WORK/voice-tries/` and prints the path. A Gemini try costs 1 request; ElevenLabs needs `--yes`.
+**To compare voices,** run `voice.py try "<line>" --provider P --voice V [--style S]`, which writes a sample to `$WORK/voice-tries/` and prints the path. A Gemini try costs 1 request; ElevenLabs needs `--yes`. Every sample is cached in the skill's state folder, so trying the same provider, voice, style, model and line again (in this project or the next) replays it with zero requests, even with no budget left. `--list-voices --provider gemini` marks the voices that already have a cached sample: start there when picking.
 
 ## Pronunciation check
 
@@ -39,6 +39,22 @@ Before voicing, read the script for words a voice may get wrong: non-English pro
 {"t": 0.3, "text": "Pragya stores vectors in Qdrant.", "spoken": "Prag-ya stores vectors in Quadrant."}
 {"t": 4.1, "text": "Then kubectl apply.", "spoken": "Then cube control apply."}
 ```
+
+Short CLI and ML terms trip voices too. Respellings that work:
+
+| Word | `"spoken"` |
+|---|---|
+| `curl` | `curl` as one word, "kurl" (never "C U R L") |
+| `kubectl` | `cube control` |
+| `ffmpeg` | `F F mpeg` |
+| `reranker` | `re-ranker` |
+| `sRGB` | `S R G B` |
+| `LUFS` | `luffs` |
+| `SRT` | `S R T` |
+| `SQLite` | `S Q Lite` (or `sequel-ite`, if the project says it that way) |
+| `npm`, `CLI`, `API` | `N P M`, `C L I`, `A P I` |
+| `nginx` | `engine X` |
+| `.json`, `.md` | `dot JSON`, `dot M D` |
 
 Keep the same words in the same order where you can (respell, don't rephrase), so the voice's word times still line up with the captions. Not sure how a name is said? Check the project's README or ask the user once. A cheap check: `voice.py try "<spoken line>"` with a local voice, or a Gemini try if the budget allows.
 
@@ -51,9 +67,11 @@ python3 $SK/scripts/voice.py speak $WORK/<type>.json [--provider P] [--voice V] 
 The script's `"voice"`, `"style"` and `"model"` are the defaults; flags override them. Changing any of them re-voices the lines (unchanged lines with the same voice, style and model stay cached).
 
 - **Requests:** it prints the count before sending, and unchanged lines cost nothing.
-- **VoiceStudio and Gemini** voice the whole script in as few requests as their limits allow, then cut it into lines. Each cut is checked against the line's share of the words. A `SPLIT DRIFT` warning means a phrase likely landed in the wrong clip (say "then reranked." at the start of the next line): listen to the two clips it names and `redo` the one that's off before mixing. VoiceStudio and ElevenLabs also save each word's time for captions.
+- **VoiceStudio and Gemini** voice the whole script in as few requests as their limits allow, then cut it into lines. VoiceStudio and ElevenLabs return each character's time, so the cuts and word times are exact.
+- **Local Whisper** (`faster-whisper`, or the `whisper` command from `openai-whisper`; found automatically) makes Gemini takes just as exact: the take is transcribed on this machine with word times, and each cut lands in the silence between the last word of one line and the first word of the next, so a short opener like "On" or "Shiori." never ends up in the previous clip. The word times go into `meta.json` for captions, kinetic word slams and cursor clicks (`captions.py` writes them per word). It uses the smallest Whisper model already downloaded (or `PITCH_WHISPER_MODEL`; `base` downloads once); `PITCH_WHISPER=off` skips it. If Whisper isn't installed, or its transcript doesn't match the script, the pause splitter runs instead: each cut is checked against the line's share of the words, and a `SPLIT DRIFT` warning means a phrase likely landed in the wrong clip (say "then reranked." at the start of the next line): listen to the two clips it names and `redo` the one that's off before mixing. Suggest `pip install faster-whisper` to users who voice with Gemini often.
 - **The system voice** goes line by line; its first line can take minutes while the OS loads a voice.
 - **Gemini's free tier** allows 3 requests a minute and 10 a day per model, reset at midnight Pacific. Plan at most 1 request per video (or per chapter), and ask before any redo. If the budget is gone, deliver without a voice and say when it resets.
+- **One model per video.** When `gemini-3.8-flash-tts` is out for the day, Gemini falls back to `gemini-3.8-flash-lite-tts`, which sounds different. `meta.json` records each line's model, and `speak`/`redo` print `WARNING MIXED VOICE MODELS` when a video ends up with both. Never ship that: offer the user the uniform re-voice it prints (`voice.py speak <script> --model <model>`, every line in one take, about 1 request). `gate.py` fails a voiced video with mixed models.
 - **VoiceStudio:** remind the user its default model is non-commercial.
 - **ElevenLabs:** ask with the character count before `--yes`.
 - **Cloning:** only the user's own voice, or one they have permission to use.
@@ -79,7 +97,7 @@ Show them with `blocks/captions.js`, as described in `recipes/captions.md`. Run 
 python3 $SK/scripts/mix.py $OUT/<type>.mp4 $WORK/<type>.json $OUT/<type>-vo.mp4 [--scenes scenes.json] [--target youtube|social]
 ```
 
-First it checks sync against the script's `scenes` (or `--scenes`). On `SYNC FAILED` nothing is written: fix the named lines or scene times (re-render if the cuts moved), don't work around it.
+First it checks sync against the script's `scenes` (or `--scenes`). On `SYNC FAILED` nothing is written: fix the named lines or scene times (re-render if the cuts moved), don't work around it. A line that runs over several quick cuts (an L-cut or J-cut) says so with `"scene_span": ["first", "last"]`; a quiet visual showcase is a scene with `"visual_hold": true` (see `steps/plan.md`).
 
 It:
 - brings voice and music to the same loudness;

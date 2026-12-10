@@ -87,17 +87,18 @@ Finished files land in `demo-output/` (scratch files stay in pitch's cache): the
 
 | | |
 |---|---|
-| Genres (18) | house, synthwave, lofi, cinematic, hype, chiptune, calm, bright, uk-garage, dnb, minimal-tech, indie-electro, jazz-hop, phonk, ambient-pulse, breakbeat, editorial, kinetic |
+| Genres (20) | house, synthwave, lofi, cinematic, hype, chiptune, calm, bright, uk-garage, dnb, minimal-tech, indie-electro, jazz-hop, phonk, ambient-pulse, breakbeat, editorial, kinetic, noir-minimal, cinematic-pulse; `--archetype` picks genre, key and tempo for the reveal archetype and skips what your history used |
 | Variation | `--seed` picks the melody, `--variant` the groove, bassline, lead and arc; same arguments, byte-identical file |
-| Your track | tempo, beats and drop detected so cuts land on the beat |
-| Sound effects | 33 CC0 sounds (19 from Kenney, 14 synthesized), about 190 KB |
+| Your track | `compose.py --track`: tempo, beats and drops detected, cut so the drop lands on a beat, same cues as a composed track |
+| Sound effects | 38 CC0 sounds (19 from Kenney, 19 synthesized, including paper, click, lock, scan and sub foley), about 290 KB |
 
 **Visual craft**
 
 | | |
 |---|---|
 | Archetypes (6) | `hardware-clean`, `swiss-editorial`, `terminal-noir`, `kinetic-mono`, `brutalist-pixel`, `arcade-punch`: strict 3-color palettes, font stacks, motifs, pacing, music and voice defaults. Picked from your project's domain and brand, never a default |
-| Blocks | a 3D screenshot wall, polarity-flip cards and `01 / 03` counters, browser chrome with URL typing and a CTA click, pixel-dither wipes (pixel looks only), plus motion, terminal playback, captions and clip playback. One or two per video, all seekable and frame-exact |
+| Reveal archetypes (5) | `fragmented-dark`, `cause-effect`, `physical-mechanism`, `editorial-broadsheet`, `lab-notebook`: framing, pacing, polarity and transitions, with a motion intensity dial (`editorial`, `kinetic`, `studio-3d`) |
+| Blocks | a staged 3D UI frame (tilt, shadow, cursor, scroll, match-cut lift-off), studio moves (camera rig, scanner wipe, split-flap, slot-roll counters, layered cards, scan sweep and stamp, barrier lock, beams and waveforms), a 3D screenshot wall, polarity-flip cards and `01 / 03` counters, browser chrome with URL typing and a CTA click, pixel-dither wipes (pixel looks only), plus motion, terminal playback, captions and clip playback. One or two per video, all seekable and frame-exact |
 | Anti-slop | banned copy ("supercharge", "seamless", "all-in-one"...), banned looks (purple glow cards, flat screenshots on black, uniform pacing, repeated layouts), and a stills audit before every render |
 | Fonts | Space Grotesk, JetBrains Mono, Silkscreen, Instrument Serif bundled (OFL, 128 KB), so offline renders never fall back |
 | Gate | legibility, alignment, real proof, distinct ending, anti-slop audit, no font fallback |
@@ -122,12 +123,12 @@ Nothing else: no telemetry. It skips `.env*` files and credentials, captures onl
 | `python3 $SK/scripts/ref.py <file \| folder \| URL> [--allow-remote]` | reference contact sheet and style numbers |
 | `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app |
 | `python3 $SK/scripts/term.py session.json` | record real terminal commands |
-| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop and layout audit (`--json`) |
-| `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only]` | render to mp4, or rebuild only its audio |
+| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop, layout and motion audit (`--json`) |
+| `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only] [--preview]` | render to mp4, rebuild only its audio, or a fast 720p 15 fps draft to check motion |
 | `uv run --no-project --with numpy python $SK/scripts/compose.py --genre phonk --seconds 22 --seed 4` | compose a soundtrack (`--list`) |
-| `python3 $SK/scripts/voice.py --probe \| --init-env \| --set-key \| --list-voices \| try \| speak` | voice-over |
-| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--scenes s.json]` | sync check, then voice over music, loudness-matched |
-| `python3 $SK/scripts/gate.py final.mp4 --type short --audit audit.json [--script s.json] [--repo .]` | the pass/fail check before delivery: video, loudness, sync, layout audit, subtitles, clean repo |
+| `python3 $SK/scripts/voice.py --probe \| --init-env \| --set-key \| --list-voices \| try \| speak` | voice-over (cuts takes on word boundaries with local Whisper when installed) |
+| `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--scenes s.json] [--track music.wav]` | sync check, then voice over music, loudness-matched |
+| `python3 $SK/scripts/gate.py final.mp4 --type short --audit audit.json [--script s.json] [--repo .]` | the pass/fail check before delivery: video, loudness, sync, one voice model, layout audit, subtitles, clean `demo-output/`, clean repo |
 
 ## Troubleshooting
 

@@ -1,8 +1,12 @@
 // Run inside the page by stills.cjs --audit after a seek: real bounding boxes, in CSS pixels of the viewport.
-// Returns { minimal, shot, found: [{ code, detail }] } for EDGE CLIPPED, TEXT OVERFLOW, UNDERSIZED HERO, OVERLAP and
-// FLOATING OVERLAY. shot: a screenshot (<img>) is on screen, for the pixel DEAD BAND check in stills.cjs.
+// Returns { minimal, shot, hero, layout, found, advice }. found: blocking [{ code, detail }] for EDGE CLIPPED, TEXT
+// OVERFLOW, OVERLAP and FLOATING OVERLAY. advice: DEBUG CHROME and LEGAL TEXT (stills.cjs reports them as advisory).
+// shot: a screenshot (<img>) is on screen, for the pixel DEAD BAND check. hero: { share, centered } of the content's
+// bounding box, for UNDERSIZED HERO (stills.cjs decides, since a centered hero on dark space is a composition).
+// layout: a signature of the painted boxes on a coarse grid, for REPEATED LAYOUT across scenes.
 module.exports = `(() => {
-  const W = innerWidth, H = innerHeight, TOL = 2, found = [], union = [];
+  const W = innerWidth, H = innerHeight, TOL = 2, found = [], advice = [], union = [];
+  const SH = (window.__render && window.__render.height) || H; // font sizes stay in stage pixels inside the #fit scale
   const shown = (el) => {
     if (getComputedStyle(el).visibility === "hidden") return false;
     for (let e = el; e; e = e.parentElement) { const s = getComputedStyle(e); if (s.display === "none" || Number(s.opacity) < 0.05) return false; }
@@ -43,6 +47,13 @@ module.exports = `(() => {
       union.push(v);
       if (!bleed && (v.left < -TOL || v.top < -TOL || v.right > W + TOL || v.bottom > H + TOL)) { found.push({ code: "EDGE CLIPPED", detail: label(el) }); break; }
     }
+    // Debug breadcrumbs left in the frame ("real app · localhost:5173", "fields · 12") and fine-print legal text.
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").replace(/\\s+/g, " ").trim();
+    const px = parseFloat(s.fontSize);
+    if (own && px < SH * 0.04 && /^[a-z][\\w.-]*( [\\w.-]+){0,2} · \\S/.test(own)) advice.push({ code: "DEBUG CHROME", detail: label(el) + ": a debug breadcrumb, take it out of the frame" });
+    if (own && px < SH * 0.035 && new Set(textRects(el).map((r) => Math.round(r.top))).size >= 2 &&
+        /not affiliated|trademark|all rights reserved|disclaimer|for illustration|results may vary|no warranty|terms of (use|service)|©/i.test(own))
+      advice.push({ code: "LEGAL TEXT", detail: label(el) + ": multi-line fine print in a hero beat; move it to the description or the end card" });
     if (!bleed && el !== document.body && clips(s) && el.clientWidth && (el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2)) {
       const cut = [el, ...el.querySelectorAll("*")].some((c) => shown(c) && !c.closest('[data-pitch-bleed="true"]') && textRects(c).some((r) =>
         r.left < box.left - TOL || r.top < box.top - TOL || r.right > box.right + TOL || r.bottom > box.bottom + TOL));
@@ -109,12 +120,21 @@ module.exports = `(() => {
   // A screenshot on screen (for the DEAD BAND check in stills.cjs, which looks at the pixels around it).
   const shot = pics.some((p) => area(p.r) >= W * H * 0.05);
   const minimal = all.some((el) => el.closest('[data-pitch-minimal="true"]'));
-  let share = 0;
+  const hero = { share: 0, centered: false };
   if (union.length) {
-    const w = Math.min(W, Math.max(...union.map((r) => r.right))) - Math.max(0, Math.min(...union.map((r) => r.left)));
-    const h = Math.min(H, Math.max(...union.map((r) => r.bottom))) - Math.max(0, Math.min(...union.map((r) => r.top)));
-    share = Math.max(0, w) * Math.max(0, h) / (W * H);
+    const l = Math.max(0, Math.min(...union.map((r) => r.left))), r = Math.min(W, Math.max(...union.map((r) => r.right)));
+    const t = Math.max(0, Math.min(...union.map((r) => r.top))), b = Math.min(H, Math.max(...union.map((r) => r.bottom)));
+    hero.share = Math.max(0, r - l) * Math.max(0, b - t) / (W * H);
+    hero.centered = Math.abs((l + r) / 2 - W / 2) < W * 0.06 && Math.abs((t + b) / 2 - H / 2) < H * 0.06;
   }
-  if (!minimal && share < 0.18) found.push({ code: "UNDERSIZED HERO", detail: "content covers " + Math.round(share * 100) + "% of the frame (18% or more, or mark it data-pitch-minimal)" });
-  return { minimal, shot, found };
+  // The same arrangement of cards, crops and arrows, whatever they hold: 3 or more painted boxes on a 12x12 grid.
+  const q = (v, size) => Math.round((v / size) * 12);
+  const boxes = all.filter((el) => {
+    if (el === document.body || optedOut(el)) return false;
+    const s = getComputedStyle(el), r = el.getBoundingClientRect();
+    return !covers(r) && area(onFrame(r)) > W * H * 0.0004 &&
+      (/^(IMG|VIDEO|CANVAS|SVG)$/i.test(el.tagName) || s.backgroundImage !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
+  }).map((el) => { const r = onFrame(el.getBoundingClientRect()); return [q(r.left, W), q(r.top, H), q(r.right, W), q(r.bottom, H)].join(","); }).sort();
+  const layout = boxes.length >= 3 ? boxes.join(" ") : "";
+  return { minimal, shot, hero, layout, found, advice };
 })()`;

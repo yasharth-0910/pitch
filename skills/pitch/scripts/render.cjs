@@ -1,5 +1,7 @@
 // Renders a scene page to an mp4, frame by frame (smooth at any machine speed).
-// Usage: electron render.cjs <page.html | http://localhost...> [--from S --to S] [--still S --out file.jpg|png] [--audio-only]
+// Usage: electron render.cjs <page.html | http://localhost...> [--from S --to S] [--still S --out file.jpg|png] [--audio-only] [--preview]
+//   --preview: a fast draft (<out>-preview.mp4) at two thirds size (1280x720 for 1080p), 15 fps, ultrafast encode, no
+//   poster: watch motion, pacing and transitions in seconds before committing to the full render. Combines with --from/--to.
 //   --from/--to: a partial render to check timing (written as <out>-part.mp4).
 //   --audio-only: keep the picture of the existing <out> (copied, not re-encoded) and rebuild only its audio from the
 //   page's current music and sfx: for "swap the song" edits, in seconds instead of a full render.
@@ -19,6 +21,8 @@
 // FONT FALLBACK line (the render goes on, but the stills gate treats it as a failure).
 // The page must scale its stage into the window (the template's #fit wrapper; thumbnails and social cards too):
 // render.cjs opens it at half size and stops with NOT FITTED when a stage-sized box is not scaled.
+// SLOW RENDER lines name a full-frame CSS blur or SVG feTurbulence noise (perfcheck.cjs): they slow every frame and
+// blur-fades look mushy; use clip-path, opacity, transform and a pre-baked grain image instead.
 // Needs ffmpeg on PATH. No network: http pages must be on localhost.
 require("./help.cjs")(__filename);
 const { app, BrowserWindow } = require("electron");
@@ -29,6 +33,8 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const FONTCHECK = require("./fontcheck.cjs");
 const FITCHECK = require("./fitcheck.cjs");
+const PERFCHECK = require("./perfcheck.cjs");
+const PREVIEW = require("./preview.cjs");
 const srgbPNG = require("./srgb.cjs");
 
 const argv = process.argv.slice(2);
@@ -38,8 +44,9 @@ const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? Number(arg
 const url = target.startsWith("http") ? target : pathToFileURL(path.resolve(target)).href;
 if (/^https?:/.test(url) && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)) { console.error("only localhost pages can be loaded, not " + new URL(url).hostname); process.exit(2); }
 const base = target.startsWith("http") ? process.cwd() : path.dirname(path.resolve(target));
-const SCALE = 2;
-app.commandLine.appendSwitch("force-device-scale-factor", String(SCALE));
+const SCALE = 2; // the window is half the stage in CSS pixels; captured at 2x that is full size
+const preview = argv.includes("--preview");
+app.commandLine.appendSwitch("force-device-scale-factor", String(preview ? PREVIEW.scale : SCALE));
 app.commandLine.appendSwitch("force-color-profile", "srgb"); // pixels match the page's hex colors, whatever the display's profile
 
 function ffmpegDone(ff) {
@@ -65,18 +72,22 @@ app.whenReady().then(async () => {
   const missing = new Set(); // sampled through the video: text often only exists once its scene is seeked
   const fontcheck = async () => {
     for (const f of await js(FONTCHECK)) if (!missing.has(f)) { missing.add(f); console.log(`FONT FALLBACK: "${f}" is not available, so that text uses a fallback font. Ship the font file next to the page (@font-face) or change the stack.`); }
+    for (const p of await js(PERFCHECK)) if (!missing.has(p)) { missing.add(p); console.log(`SLOW RENDER: ${p}`); }
   };
   const cfg = { fps: 30, audioFrom: 0, ...(await js("window.__render")) };
   win.setContentSize(Math.round(cfg.width / SCALE), Math.round(cfg.height / SCALE));
   await new Promise((r) => setTimeout(r, 600));
   const unfit = await js(FITCHECK); // a stage laid out at full size would render zoomed in on its top-left corner
   if (unfit) { console.error("NOT FITTED: " + unfit); app.exit(1); return; }
+  const pv = preview ? PREVIEW.plan(cfg) : null;
+  if (pv) Object.assign(cfg, { fps: pv.fps, width: pv.width, height: pv.height });
   const dur = await js("window.__duration");
   const from = opt("--from") ?? 0, to = Math.min(opt("--to") ?? dur, dur);
   const partial = from > 0 || opt("--to") != null;
   const audioOnly = argv.includes("--audio-only");
   const n = Math.round((to - from) * cfg.fps);
-  const out = path.resolve(base, partial ? cfg.out.replace(/\.mp4$/, "") + "-part.mp4" : cfg.out);
+  const full = pv ? pv.out : cfg.out;
+  const out = path.resolve(base, partial ? full.replace(/\.mp4$/, "") + "-part.mp4" : full);
   fs.mkdirSync(path.dirname(out), { recursive: true });
 
   // After the page's own seek, wait two more frames: a page doing real work each frame (canvas grain, particles,
@@ -98,7 +109,7 @@ app.whenReady().then(async () => {
     return;
   }
   let poster = null;
-  if (cfg.poster != null && !partial && !audioOnly) {
+  if (cfg.poster != null && !partial && !audioOnly && !pv) {
     // The poster comes from a second, fresh copy of the page, so the main render only ever seeks forward.
     // (Seeking back after a later frame can leave fromTo/to tweens on the same property in a wrong state.)
     const pw = new BrowserWindow({ width: Math.round(cfg.width / SCALE), height: Math.round(cfg.height / SCALE), useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true } });
@@ -149,7 +160,7 @@ app.whenReady().then(async () => {
     fs.renameSync(tmp, out);
   }
   const ff = audioOnly ? null : spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(cfg.fps), "-c:v", "png", "-i", "-", ...audio(),
-    "-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", "-preset", "slow", "-crf", "20",
+    "-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", ...(pv ? pv.x264 : ["-preset", "slow", "-crf", "20"]),
     "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] });
   const done = audioOnly ? null : ffmpegDone(ff);
   if (!audioOnly) console.log(`rendering ${n} frames (${(n / cfg.fps).toFixed(1)} s of video), roughly ${Math.max(1, Math.round(n * 0.12))} s at 0.12 s a frame`);

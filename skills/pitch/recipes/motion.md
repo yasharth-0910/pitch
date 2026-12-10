@@ -2,6 +2,38 @@
 
 Read this before building scenes at any motion level. `presets.md` says how much motion each level allows; this says how to make it good. The moves are in `$SK/blocks/motion.js`. The look (colors, type, shapes) still comes from the design pass: the same move should look different in every project.
 
+## The motion intensity dial
+
+Set one level per video in the design pass, next to the reveal archetype (`recipes/archetypes.md`). It decides what kind of motion the video speaks; the motion level (`calm` to `insane`, `presets.md`) still decides how much. `Motion.dial(level)` returns the camera defaults for it (`push`, `tilt`, `pan`, `parallax`, `perspective`).
+
+| Level | Feels like | Camera | Moves | Never |
+|---|---|---|---|---|
+| `editorial` | crisp Swiss type, a printed page | a subtle drift only (push to 1.015, no tilt) | clean hard cuts, `maskIn`, `scan`, `highlight` + `context`, `roll` for real numbers | 3D tilt, slams, beams |
+| `kinetic` | the words are the show | always moving: push to 1.03, a small tilt, a pan | beat-locked `slam`s, `scan` and `shutter` wipes, split-screen callouts (two panes, one cause and one effect), `flap` | a still frame longer than 1.2 s outside a proof hold |
+| `studio-3d` | a product film shot on a set | `camera` with push 1.0 to 1.045, `perspective(1200px)` tilt, multi-plane parallax (`planes`) | `UIStage` for real screens, `layers`, `sweep` + `stamp`, `packets`, `beam`/`threads`, `waveform`, a physical object metaphor | flat full-screen recordings with a basic zoom |
+
+The dial counts as one of the 2 or 3 families: a `studio-3d` video spends a family on the camera and the stage.
+
+## Studio primitives (all pure functions of time)
+
+Every one registers with `Motion.every`, so it needs `Motion.tick(t)` in `__seek` (the template already calls it), and every frame renders the same whatever the seek order.
+
+| Move | What it does | Sound |
+|---|---|---|
+| `camera(sel, from, to, {push, pan, tilt, tiltTo, planes})` | the virtual 3D camera rig: a continuous push, a pan and a `perspective(1200px) rotateX/Y` tilt; `planes: [{sel, depth}]` gives multi-plane parallax (0.3 a far background, 1.6 a foreground). Chains in time order on one element | none, or a low `whoosh-long` on big moves |
+| `scan(sel, at, {from, color, bar})` | optical scanner wipe: a hard bar in the signature color sweeps across and the text exists only behind it (`clip-path`, zero blur) | `scan-sweep` |
+| `flap(sel, at)` | split-flap: each character flips through seeded glyphs and lands, left to right | `tactile-click` per few characters |
+| `roll(sel, at, {from, to, fmt})` | slot-roll counter morph: each digit column rolls like an odometer and lands (real numbers only) | `tactile-click` on the landing |
+| `highlight(sel, at)` + `context(sel, at, {from, x, y})` | a highlighter stroke behind the line that matters, then a zoom-out from that detail to the page it lives on | `paper-slide` |
+| `layers(sel, at, {tilt, gap, step})` | 3D tilted layered cards: a stack fans out into a tilted spread | `paper-slide` |
+| `sweep(sel, at, {gap})` + `stamp(sel, at)` | a multi-page scan sweep (a hard line runs down each page in turn), then a stamp landing with a spring overshoot (`back.out`) | `scan-sweep`, then `lock-thud` |
+| `packets(sel, {lockAt, lanes, rate})` | physics barrier lock: packets stream in fixed, non-overlapping Y-lanes; the barrier slams down and blocked packets recoil and fade. Returns `hits` for sfx | `lock-thud` on lock, `tactile-click` on hits |
+| `beam(paths, at, {every})`, `threads(paths, from, to)`, `shimmer(sel, at)` | SVG accents: a light segment running along a path, dashes marching along data threads, a hard thin shimmer line across a card | none, or a quiet `scan-sweep` |
+| `waveform(sel, {env})` | a Canvas2D waveform, frame-stepped at 30 fps, seeded or driven by the track's energy | none |
+| `UIStage.mount(el, {...})` (`blocks/ui-stage.js`) | the staged 3D UI frame: a real capture or a frame sequence in a lit 3D world (tilt, soft shadow, vignette), a vector cursor with click ripples, smooth scroll, and a match-cut zoom where one element lifts off and fills the frame (`ui.liftEnd` is the cut) | `tactile-click` on `ui.clicks`, `sub-hit` on the match cut |
+
+**Staging real screens:** never a flat full-screen recording with a basic zoom. Put it in `UIStage` (or a `wall.js` wall, a device, a cropped component), crop away browser chrome, debug breadcrumbs and legal text before the capture goes in, and cut on `ui.liftEnd` to a scene that starts on the same element.
+
 ## Principles (every level)
 
 1. **Motion explains.** Every move points at something: the result appearing, the number that matters, the line of code that changed. If a move points at nothing, cut it.
@@ -27,6 +59,7 @@ Read this before building scenes at any motion level. `presets.md` says how much
 | Energy | `punch`, `pulse`, `shake`, `flash`, `glitch`, `lightLeak`, `grain` | hits on the drop and big reveals; `grain` and `lightLeak` as texture under a whole section |
 | Shapes | `draw` (SVG strokes), `burst` (particles) | underline the key result, connect two things (an answer to its source), celebrate a real milestone |
 | UI | `cursor` (with click ripples), template `typeIn` | show a real flow being used: move, click, the result appears |
+| Studio (v0.4) | `camera`, `scan`, `flap`, `roll`, `highlight` + `context`, `layers`, `sweep` + `stamp`, `packets`, `beam` / `threads` / `shimmer`, `waveform`, `UIStage` | the `kinetic` and `studio-3d` dial levels: see the dial and studio tables above (each counts toward the 2 or 3 families) |
 | Audio-reactive | `react` with `beatgrid.py --envelope` | subtle life in backgrounds, glows, the logo on the end card |
 | Craft blocks | `Dither.wipe` / `Dither.field`, `Wall.mount`, `Polarity.mount` / `.counter`, `Browser.mount` | pixel dissolves and an ambient floor; a 3D wall of real screens; crisp 3-color flips and `01 / 03` counters; a URL typed and the real CTA clicked (each counts toward the 2 or 3 families) |
 

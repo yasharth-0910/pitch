@@ -672,7 +672,7 @@ class MusicV3Tests(unittest.TestCase):
         probe = f"""
 import sys; sys.path.insert(0, {str(SCRIPTS)!r})
 import numpy as np, compose as c
-assert len(c.GENRES) == 18, len(c.GENRES)
+assert len(c.GENRES) == 20, len(c.GENRES)
 for g in ("house", "synthwave", "lofi", "cinematic", "hype", "chiptune", "calm", "bright"):
     assert g in c.GENRES, g
 for g in c.GENRES:
@@ -757,8 +757,9 @@ print("ok")
     def test_new_sfx_present_and_audible(self):
         d = SK / "assets" / "sfx"
         idx = json.loads((d / "index.json").read_text())
-        self.assertEqual(len(idx), 33)
-        for name in ("key-mech", "cursor-click", "dither-dissolve", "swoosh-crisp", "polarity-snap", "ui-pop", "sub-drop"):
+        self.assertEqual(len(idx), 38)
+        for name in ("key-mech", "cursor-click", "dither-dissolve", "swoosh-crisp", "polarity-snap", "ui-pop", "sub-drop",
+                     "paper-slide", "tactile-click", "lock-thud", "scan-sweep", "sub-hit"):
             self.assertIn(name, idx)
             err = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(d / f"{name}.ogg"), "-af", "volumedetect", "-f", "null", "-"],
                                  capture_output=True, text=True).stderr
@@ -2759,6 +2760,422 @@ class V040DocsTests(unittest.TestCase):
         self.assertIn("scene_span", (SK / "steps" / "plan.md").read_text())
         self.assertIn("feTurbulence", (SK / "recipes" / "motion.md").read_text())
         self.assertIn("DEAD HOLD", (SK / "steps" / "check.md").read_text())
+
+
+
+STUDIO_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:#000;overflow:hidden}#stage{position:relative;width:640px;height:360px;overflow:hidden;background:#121417;color:#f2f0ea;font:600 18px sans-serif}
+.abs{position:absolute}#cam{inset:0}#title{left:20px;top:14px;font-size:26px}#fl{left:20px;top:52px;font:600 20px monospace}#num{left:20px;top:84px;font:700 26px monospace}
+#hl{left:20px;top:120px}#deck{left:240px;top:20px;width:120px;height:80px}.card{position:absolute;inset:0;background:#2b6cff}
+#pages{left:420px;top:20px;width:200px;height:90px}.pg{position:absolute;top:0;width:56px;height:80px;background:#f2f0ea}#stamp{left:520px;top:110px;color:#ff5a1f;font-size:22px}
+#pk{left:20px;top:160px;width:220px;height:90px}#wf{left:20px;top:260px;width:220px;height:40px}#sh{left:250px;top:130px;width:140px;height:40px;background:#2a2d33}
+#ui{left:250px;top:180px;width:370px;height:170px}svg{position:absolute;left:400px;top:120px}
+</style></head><body><div id="stage"><div id="far" class="abs" style="inset:0"></div><div id="cam" class="abs">
+<div id="title" class="abs">Scanner wipe</div><div id="fl" class="abs">FLAP 42</div><div id="num" class="abs"></div>
+<div id="hl" class="abs"><span id="mk">the one line</span></div>
+<div id="deck" class="abs"><div class="card"></div><div class="card" style="background:#f2f0ea"></div><div class="card" style="background:#ff5a1f"></div></div>
+<div id="pages" class="abs"><div class="pg" style="left:0"></div><div class="pg" style="left:70px"></div><div class="pg" style="left:140px"></div></div>
+<div id="stamp" class="abs">PASSED</div><div id="pk" class="abs"></div><div id="wf" class="abs"></div><div id="sh" class="abs"></div>
+<svg width="200" height="60"><path class="th" d="M0 10 C 60 10, 80 50, 200 50" stroke="#f2f0ea" stroke-width="2" fill="none"/>
+<path class="bm" d="M0 40 L 200 20" stroke="#ff5a1f" stroke-width="3" fill="none"/></svg>
+<div id="ui" class="abs"></div></div></div>
+<script>window.__errors=[];addEventListener("error",(e)=>__errors.push(String(e.message)));</script>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script src="ui-stage.js"></script><script>
+const $ = (s) => document.querySelector(s);
+const d = Motion.dial("studio-3d");
+Motion.camera("#cam", 0, 6, { push: d.push, pan: d.pan, tilt: d.tilt, planes: [{ sel: "#far", depth: 0.3 }] });
+Motion.scan("#title", 0.4, { dur: 1.2, color: "#ff5a1f" });
+Motion.flap("#fl", 1.0, { dur: 0.8, seed: 3 });
+Motion.roll("#num", 0.5, { from: 0, to: 1280, dur: 3, fmt: (n) => Math.round(n).toLocaleString("en-US") + " ms" });
+Motion.highlight("#mk", 1.1, { dur: 0.6 });
+Motion.context("#hl", 2.0, { from: 2, dur: 1.5 });
+Motion.layers("#deck .card", 0.8, { dur: 1.2 });
+Motion.sweep("#pages .pg", 2.5, { dur: 0.8, gap: 0.3, color: "#ff5a1f" });
+Motion.stamp("#stamp", 4.2);
+window.PK = Motion.packets("#pk", { from: 0, to: 6, lockAt: 2.5, lanes: 4, rate: 3, speed: 160, size: 8, seed: 2 });
+Motion.waveform("#wf", { from: 0, to: 6, bars: 24 });
+Motion.shimmer("#sh", 1.0, { dur: 0.8, every: 1.5, to: 6 });
+Motion.beam(".bm", 0.5, { dur: 1.0, every: 1.6, to: 6 });
+Motion.threads(".th", 0, 6, { speed: 60 });
+const ui = UIStage.mount($("#ui"), { frames: ["a.png", "b.png"], fps: 0.5, from: 0, to: 6, size: 0.6, aspect: 400 / 260,
+  cursor: [[0.2, 0.3, 1.0], [0.7, 0.5, 2.0, true]], scroll: [[2.2, 0], [3.0, 0.5]], lift: { at: 4.0, dur: 1.0, rect: [0.5, 0.4, 0.3, 0.2] } });
+window.KEYS = ui.clicks.concat([ui.liftEnd]);
+const tl = gsap.timeline({ paused: true }).set({}, {}, 6);
+window.__render = { width: 640, height: 360, fps: 30, out: "o.mp4" };
+window.__duration = 6;
+window.__ready = Promise.all([...document.images].map((i) => i.decode().catch(() => {}))).then(() => document.fonts.ready).then(() => true);
+window.__seek = (t) => { tl.seek(t, false); Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>"""
+
+
+class V040StudioMotionTests(unittest.TestCase):
+    """Wave 2: the motion intensity dial, studio primitives and the staged 3D UI frame."""
+
+    def load_motion(self, extra: str) -> str:
+        js = (SK / "blocks" / "motion.js").read_text()
+        return node_eval("const vm=require('vm');const ctx={window:{},console};vm.createContext(ctx);"
+                         f"vm.runInContext({json.dumps(js)},ctx);const M=ctx.window.Motion;" + extra)
+
+    def test_blocks_stay_frame_seekable(self):
+        # No CSS animations (they run on wall-clock time, not the seeked frame) and no unseeded randomness.
+        for f in sorted((SK / "blocks").glob("*.js")):
+            js = f.read_text()
+            self.assertNotIn("@keyframes", js, f.name)
+            self.assertNotIn("Math.random(", js, f.name)
+            self.assertNotRegex(js, r"\banimation\s*:", f.name)
+        self.assertIn("UIStage", (SK / "blocks" / "ui-stage.js").read_text())
+
+    def test_dial_levels_and_camera_bounds(self):
+        out = json.loads(self.load_motion("let bad='';try{M.dial('max')}catch(e){bad=e.message}"
+                                          "console.log(JSON.stringify(Object.assign({bad},M.DIAL)));"))
+        self.assertIn("studio-3d", out.pop("bad"))
+        self.assertEqual(set(out), {"editorial", "kinetic", "studio-3d"})
+        self.assertEqual(out["studio-3d"]["push"], 1.045)
+        self.assertEqual(out["studio-3d"]["perspective"], 1200)
+        self.assertLess(out["editorial"]["push"], out["kinetic"]["push"])
+        self.assertLess(out["kinetic"]["push"], out["studio-3d"]["push"])
+        self.assertEqual(out["editorial"]["tilt"], [0, 0])  # editorial: no 3D
+
+    def test_packets_keep_their_lanes_and_never_touch(self):
+        out = json.loads(self.load_motion(
+            "const o={from:0,to:8,lockAt:3,x:0.62,lanes:5,rate:3,speed:420,size:10,seed:4,width:640,height:360};"
+            "const P=M.packetPlan(o);const bad=[];let blockedSeen=0,passedAfter=0;"
+            "for(let f=0;f<=8*30;f++){const t=f/30;const ps=P.at(t);"
+            " for(const p of ps){if(p.blocked){blockedSeen++;if(p.x>o.x*o.width)bad.push(['past',t,p.x]);}"
+            "   else if(t>3.2&&p.x>o.x*o.width+o.size)passedAfter++;}"
+            " const by={};ps.forEach(p=>(by[p.lane]=by[p.lane]||[]).push(p));"
+            " for(const L in by){const xs=by[L].map(p=>p.x).sort((a,b)=>a-b);if(new Set(by[L].map(p=>p.y)).size!==1)bad.push(['y',t,L]);"
+            "   for(let i=1;i<xs.length;i++)if(xs[i]-xs[i-1]<o.size)bad.push(['touch',t,L,xs[i]-xs[i-1]]);}}"
+            "console.log(JSON.stringify({bad:bad.slice(0,5),lanes:P.lanes,hits:P.hits,blockedSeen,passedAfter}))"))
+        self.assertEqual(out["bad"], [])
+        self.assertEqual(len(out["lanes"]), 5)
+        ys = sorted(out["lanes"])
+        self.assertGreaterEqual(min(b - a for a, b in zip(ys, ys[1:])), 30)  # lanes far apart, never overlapping
+        self.assertTrue(out["hits"] and all(h >= 3 for h in out["hits"]) and out["hits"] == sorted(out["hits"]))
+        self.assertGreater(out["blockedSeen"], 0)
+        self.assertLess(out["passedAfter"], 60)  # only packets already past the barrier when it locked run on
+
+    def test_studio_page_seeks_deterministically(self):
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        for name, c in (("a", "0x2b6cff"), ("b", "0xf2f0ea")):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c={c}:s=400x520:d=1", "-frames:v", "1",
+                            str(tmp / f"{name}.png")], check=True)
+        (tmp / "p.html").write_text(STUDIO_PAGE)
+        (tmp / "seek.cjs").write_text(SEEK_HARNESS)
+        r = subprocess.run([e, str(tmp / "seek.cjs"), str(tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", out, out)
+        self.assertEqual(out["errors"], [])
+        for t, mx, share in out["shots"]:  # same time, same picture, whatever was seeked before (3D edges: a hair)
+            self.assertLessEqual(mx, 2, (t, mx, share))
+            self.assertLess(share, 0.001, (t, mx, share))
+        self.assertGreater(min(out["distinct"]), 0.01)
+        self.assertEqual(out["keys"], [2.0, 5.0])  # ui.clicks, then ui.liftEnd
+
+    def test_studio_frames_hold_the_moves(self):
+        # Spot-check the picture itself: before the scan nothing of the title shows, mid-lift the screen is dimmed
+        # and the lifted crop is on top, the stamp is hidden until its time.
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (tmp / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", tmp)
+        for name, c in (("a", "0x2b6cff"), ("b", "0xf2f0ea")):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color=c={c}:s=400x520:d=1", "-frames:v", "1",
+                            str(tmp / f"{name}.png")], check=True)
+        (tmp / "p.html").write_text(STUDIO_PAGE)
+        probe = r"""
+const { app, BrowserWindow } = require("electron");
+const { pathToFileURL } = require("node:url");
+app.commandLine.appendSwitch("force-device-scale-factor", "1");
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 640, height: 360, useContentSize: true, show: false, paintWhenInitiallyHidden: true,
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+  await win.loadURL(pathToFileURL(process.argv[2]).href);
+  const js = (s) => win.webContents.executeJavaScript(s);
+  await js("window.__ready");
+  const at = async (t, expr) => { await js(`window.__seek(${t})`); return js(expr); };
+  const out = {
+    clip0: await at(0.1, "getComputedStyle(document.querySelector('#title')).clipPath"),
+    clipEnd: await at(2.0, "getComputedStyle(document.querySelector('#title')).clipPath"),
+    stampBefore: await at(4.0, "getComputedStyle(document.querySelector('#stamp')).opacity"),
+    stampAfter: await at(5.0, "getComputedStyle(document.querySelector('#stamp')).opacity"),
+    flapMid: await at(1.1, "document.querySelector('#fl').textContent"),
+    flapEnd: await at(3.0, "document.querySelector('#fl').textContent"),
+    num: await at(5.9, "[...document.querySelectorAll('#num > span')].map(s => s.firstChild && s.firstChild.style ? Math.round(-parseFloat(s.firstChild.style.transform.slice(11)) * 100) / 100 : s.textContent).join('|')"),
+    frameA: await at(0.5, "[...document.querySelectorAll('#ui img')].map(i => i.style.visibility).join(',')"),
+    frameB: await at(2.5, "[...document.querySelectorAll('#ui img')].map(i => i.style.visibility).join(',')"),
+  };
+  console.log(JSON.stringify(out));
+  app.quit();
+}).catch((e) => { console.log(JSON.stringify({ fatal: e.message })); app.exit(1); });
+"""
+        (tmp / "probe.cjs").write_text(probe)
+        r = subprocess.run([e, str(tmp / "probe.cjs"), str(tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", out, out)
+        self.assertIn("0%", out["clip0"])  # a zero-width polygon: nothing shows before the scanner
+        self.assertEqual(out["clipEnd"], "none")
+        self.assertEqual((out["stampBefore"], out["stampAfter"]), ("0", "1"))
+        self.assertNotEqual(out["flapMid"], "FLAP 42")
+        self.assertEqual(out["flapEnd"], "FLAP 42")
+        self.assertEqual(out["num"], "1|,|2|8|0| |m|s")  # every digit column landed on 1,280 ms
+        self.assertEqual((out["frameA"], out["frameB"]), ("visible,hidden", "hidden,visible"))
+
+
+
+def uv_probe(test: unittest.TestCase, code: str, timeout: int = 900) -> str:
+    if not shutil.which("uv"):
+        test.skipTest("uv not installed")
+    p = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", "-c", f"import sys; sys.path.insert(0, {str(SCRIPTS)!r})\n" + code],
+                       capture_output=True, text=True, timeout=timeout)
+    test.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+    return p.stdout
+
+
+RINGING = """
+import numpy as np, compose as c
+N, H = 4096, 1024
+f = np.fft.rfftfreq(N, 1 / c.SR); lo, hi = np.searchsorted(f, [1500, 6000])
+def ringing(x):
+    hit = []
+    for i in range(0, len(x) - N, H):
+        s = np.abs(np.fft.rfft(x[i:i + N] * np.hanning(N))) ** 2
+        around = np.median(np.lib.stride_tricks.sliding_window_view(s[lo - 25:hi + 25], 51), axis=1)
+        pk = (s[lo:hi] > 15 * around) & (s[lo:hi] > s.sum() / 100)
+        hit.append(pk | np.roll(pk, 1) | np.roll(pk, -1))
+    h = np.array(hit)
+    return float((h[:-3] & h[1:-2] & h[2:-1] & h[3:]).any(axis=1).mean())
+"""
+
+SYNTH_TRACK = """
+import numpy as np, wave
+def synth_track(bpm, first, seconds, drop_bar, sr=48000):
+    # clicks on every beat from `first`; from bar `drop_bar` on, a 55 Hz kick under each click (the drop)
+    x = np.zeros(int(seconds * sr)); beat = 60 / bpm; rng = np.random.default_rng(1)
+    for t in np.arange(first, seconds - 0.3, beat):
+        i, n = int(t * sr), int(0.12 * sr); tt = np.arange(n) / sr
+        hit = rng.standard_normal(n) * np.exp(-tt / 0.01) * 0.3
+        if t >= first + drop_bar * 4 * beat - 1e-6:
+            hit += np.sin(2 * np.pi * 55 * tt) * np.exp(-tt / 0.08)
+        x[i:i + n] += hit[: len(x) - i]
+    return x
+def write(path, x, sr=48000):
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(x, -1, 1) * 30000).astype("<i2").tobytes())
+"""
+
+
+class V040MusicTests(unittest.TestCase):
+    """Wave 2: noir-minimal and cinematic-pulse, a distinct minimal-tech, archetype picks, --track, new foley."""
+
+    def test_new_genres_are_distinct(self):
+        # Spectral profile (26 third-ish bands, 40 Hz to 16 kHz) of the first 4 bars after the drop, and a structure
+        # fingerprint: how much of the low end is there, how busy the 2 to 5 kHz transients are, how many 16th steps
+        # carry a kick-band onset. Two seeds, so a distinction isn't one lucky melody.
+        out = uv_probe(self, """
+import numpy as np, compose as c
+G = ["noir-minimal", "cinematic-pulse", "editorial", "kinetic", "minimal-tech"]
+for g, lo_, hi_ in (("noir-minimal", 98, 118), ("cinematic-pulse", 100, 116)):
+    assert c.GENRES[g]["range"] == (lo_, hi_) and lo_ <= c.GENRES[g]["bpm"] <= hi_, g
+assert c.GENRES["editorial"]["bpm"] == 92 and c.GENRES["kinetic"]["bpm"] == 128
+def feats(g, seed):
+    a, cues = c.compose(g, 12, 3, None, "A", None, seed)
+    x = a.mean(1); d = cues["drop"]; m = x[int(d * c.SR): int((d + 4 * cues["bar"]) * c.SR)]
+    S = np.abs(np.fft.rfft(m)); F = np.fft.rfftfreq(len(m), 1 / c.SR)
+    prof = np.array([S[(F >= b) & (F < b * 1.26)].sum() for b in 40 * 1.26 ** np.arange(26)]); prof /= prof.sum()
+    sx = int(cues["beat"] / 4 * c.SR)
+    band = c.fir(c.fir(m, 5000), 2000, high=True); e = np.sqrt((band[: len(band) // sx * sx].reshape(-1, sx) ** 2).mean(1))
+    return prof, S[F < 120].sum() / S.sum(), float((e > e.mean()).mean())
+R = {(g, s): feats(g, s) for g in G for s in (4, 9)}
+worst = {}
+for i, a in enumerate(G):
+    for b in G[i + 1:]:
+        r = max(float(np.corrcoef(R[(a, s)][0], R[(b, t)][0])[0, 1]) for s in (4, 9) for t in (4, 9))
+        worst[(a, b)] = r
+        assert r < 0.9, (a, b, r)
+low = {g: np.mean([R[(g, s)][1] for s in (4, 9)]) for g in G}
+busy = {g: np.mean([R[(g, s)][2] for s in (4, 9)]) for g in G}
+assert low["noir-minimal"] > 1.5 * low["kinetic"] and low["minimal-tech"] > 1.5 * low["kinetic"], low  # sub-led, not stab-led
+assert low["cinematic-pulse"] > low["editorial"], low
+assert busy["noir-minimal"] > busy["kinetic"] and busy["minimal-tech"] > busy["kinetic"], busy  # dry ticking percussion
+print(max(worst.values()))
+""")
+        self.assertLess(float(out.strip().splitlines()[-1]), 0.9)
+
+    def test_minimal_tech_and_kinetic_no_longer_share_a_groove(self):
+        # They both sat on a D-minor four-on-the-floor house groove with chord stabs. Now minimal-tech has no chord
+        # pad and no claps: its 300 Hz to 2 kHz band (where claps and stabs live) is far quieter than kinetic's.
+        uv_probe(self, """
+import numpy as np, compose as c
+for seed in (1, 5):
+    def mid(g):
+        a, cues = c.compose(g, 12, 3, None, "D", True, seed)
+        x = a.mean(1)[int(cues["drop"] * c.SR):]
+        S = np.abs(np.fft.rfft(x)) ** 2; F = np.fft.rfftfreq(len(x), 1 / c.SR)
+        return S[(F > 300) & (F < 2000)].sum() / S.sum()
+    mt, k = mid("minimal-tech"), mid("kinetic")
+    assert mt < 0.6 * k, (seed, mt, k)
+""")
+
+    def test_every_genre_passes_the_ringing_guard(self):
+        uv_probe(self, RINGING + """
+bad = []
+for g in c.GENRES:
+    for v, seed in ((0, 1), (1, 4), (2, 9), (3, 17)):
+        r = ringing(c.compose(g, 12, 3, None, "A", None, seed, variant=v)[0].mean(axis=1))
+        if r >= 0.1:
+            bad.append((g, v, seed, round(r, 3)))
+assert not bad, bad
+""", timeout=1500)
+
+    def test_archetype_picks_genre_key_and_bpm_from_history(self):
+        uv_probe(self, """
+import re, compose as c
+from pathlib import Path
+doc = (Path(c.__file__).parents[1] / "recipes" / "archetypes.md").read_text()
+names = re.findall(r"^## \\d\\. `([a-z-]+)`", doc, re.M)
+assert names == list(c.ARCHETYPES), names
+for name, block in zip(names, re.split(r"^## \\d\\. ", doc, flags=re.M)[1:]):
+    music = re.search(r"\\*\\*Music:\\*\\* (.+?)\\. \\*\\*Sound", block).group(1)
+    assert re.findall(r"`([a-z-]+)`", music) == c.ARCHETYPES[name], (name, music)
+for name, opts in c.ARCHETYPES.items():
+    p = c.pick(name, "", 3)
+    assert p["genre"] == opts[0] and p == c.pick(name, "", 3), p  # empty history: the first choice; same seed, same pick
+    lo, hi = c.GENRES[p["genre"]].get("range", (c.GENRES[p["genre"]]["bpm"],) * 2)
+    assert lo <= p["bpm"] <= hi and p["key"] in c.NOTE, p
+hist = ("- Music: compose.py noir-minimal seed 3, 108 BPM, D minor\\n- Music: compose.py lofi seed 1, 84 BPM, A major\\n"
+        "- Music: compose.py --genre kinetic seed 2, 128 BPM, E minor\\n")
+assert [u[0] for u in c.history_picks(hist)] == ["noir-minimal", "lofi", "kinetic"]
+for seed in range(12):
+    p = c.pick("fragmented-dark", hist, seed)
+    assert p["genre"] == "minimal-tech" and p["key"] not in ("D", "A", "E") and p["bpm"] != 128, p  # skips what was used
+    q = c.pick("cause-effect", hist, seed)
+    assert q["genre"] == "indie-electro", q
+assert c.pick("physical-mechanism", hist, 1)["genre"] == "cinematic-pulse"  # one choice: used anyway
+""")
+        out = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        (out / "history.md").write_text("- Music: compose.py cinematic-pulse seed 1, 112 BPM, A minor\n")
+        r = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / "compose.py"), "--archetype", "physical-mechanism",
+                            "--history", str(out / "history.md"), "--seconds", "6", "--seed", "2", "--out", str(out / "m.wav")],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cues = json.loads((out / "m.cues.json").read_text())
+        self.assertEqual((cues["genre"], cues["archetype"]), ("cinematic-pulse", "physical-mechanism"))
+        self.assertNotEqual(cues["bpm"], 112.0)
+        self.assertNotIn("A ", cues["key"])
+        self.assertIn("history already used cinematic-pulse", r.stdout)
+
+    def test_track_beat_grid_and_drops_on_synthetic_audio(self):
+        uv_probe(self, SYNTH_TRACK + """
+import beatgrid
+for bpm, first, drop_bar in ((120, 0.30, 6), (97, 0.11, 4), (138, 0.42, 8)):
+    g = beatgrid.analyze(synth_track(bpm, first, 30, drop_bar, sr=22050), sr=22050)
+    true_drop = first + drop_bar * 4 * 60 / bpm
+    assert abs(g["bpm"] - bpm) < 0.5, (bpm, g["bpm"])
+    assert abs(g["first"] - first) < 0.03, (bpm, first, g["first"])
+    assert abs(g["drop"] - true_drop) < 0.05, (bpm, true_drop, g["drop"], g["drops"])
+    assert all(abs(((b - first) / (4 * 60 / bpm)) - round((b - first) / (4 * 60 / bpm))) < 0.05 for b in g["bars"][:10]), g["bars"][:4]
+""")
+        if not shutil.which("uv"):
+            return
+        out = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        uv_probe(self, SYNTH_TRACK + f"write({str(out / 'song.wav')!r}, synth_track(120, 0.3, 40, 6))")
+        r = subprocess.run(["uv", "run", "--no-project", "--with", "numpy", "python", str(SCRIPTS / "compose.py"), "--track", str(out / "song.wav"),
+                            "--seconds", "10", "--drop-at", "4", "--out", str(out / "music.wav")], capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cues = json.loads((out / "music.cues.json").read_text())
+        self.assertEqual((cues["genre"], cues["source"], cues["first_beat"]), ("track", "song.wav", 0.0))
+        self.assertAlmostEqual(cues["bpm"], 120, delta=0.5)
+        self.assertAlmostEqual(cues["drop"], 4.0, delta=0.01)  # 4 s is a beat at 120 BPM
+        self.assertAlmostEqual(cues["audioFrom"], 0.3 + 6 * 2.0 - 4.0, delta=0.04)  # the true drop minus 4 s
+        self.assertTrue(any(abs(b - cues["drop"]) < 0.01 for b in cues["bars"]), cues["bars"])
+        self.assertAlmostEqual(wav_len(out / "music.wav"), 10.0, delta=0.01)
+        uv_probe(self, f"""
+import numpy as np, wave, json
+w = wave.open({str(out / 'music.wav')!r}); sr = w.getframerate()
+x = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2).mean(1) / 32768
+low = np.convolve(x, np.ones(400) / 400, mode="same")  # crude low-pass: the 55 Hz kick, not the clicks
+rms = lambda a, b: float(np.sqrt((low[int(a * sr):int(b * sr)] ** 2).mean()))
+d = json.load(open({str(out / 'music.cues.json')!r}))["drop"]
+assert rms(d, d + 2) > 5 * rms(d - 2, d), (rms(d, d + 2), rms(d - 2, d))  # the cut puts the real drop at cues.drop
+""")
+
+    def test_mix_takes_a_track_as_the_music_bed(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        s = tmp / "short.json"
+        s.write_text(json.dumps({"end": 6, "lines": [{"t": 0.5, "text": "one two three"}]}))
+        (tmp / "short-vo").mkdir()
+        (tmp / "short-vo" / "00.wav").write_bytes(to_wav(tone(2.0).tobytes()))
+        video = make_video(tmp / "v.mp4", 6, audio=None)
+        (tmp / "bed.wav").write_bytes(to_wav(tone(12.0, 110.0).tobytes()))
+        plain = run_script("mix.py", video, s, "--levels")
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn("music", plain.stdout.split("sync")[-1])  # no bed: the voice alone
+        r = run_script("mix.py", video, s, tmp / "o.mp4", "--track", tmp / "bed.wav", "--track-from", "3")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("gap", r.stdout)  # the voice was measured over the track
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0",
+                                    str(tmp / "o.mp4")], capture_output=True, text=True).stdout)
+        self.assertAlmostEqual(dur, 6.0, delta=0.1)  # the 12 s track was cut to the video
+        self.assertNotEqual(run_script("mix.py", video, s, tmp / "o2.mp4", "--track", tmp / "nope.wav").returncode, 0)
+
+
+class V040ArchetypeDocsTests(unittest.TestCase):
+    """Wave 2: the reveal archetypes, the taste questions, the bans and the dial are written down and consistent."""
+
+    def test_archetypes_have_concrete_rules(self):
+        doc = (SK / "recipes" / "archetypes.md").read_text()
+        blocks = re.split(r"^## \d\. ", doc, flags=re.M)[1:]
+        self.assertEqual(len(blocks), 5)
+        for b in blocks:
+            for field in ("**Dial:**", "**Framing:**", "**Pacing:**", "**Polarity:**", "**Transitions:**", "**Signature:**", "**Music:**"):
+                self.assertIn(field, b, b[:40])
+            self.assertRegex(b.split("**Pacing:**")[1].split("\n")[0], r"\d(\.\d)? s", b[:40])  # pacing in real seconds
+        for like in ("Raycast-like", "Figma Motion-like", "Dyson-like", "broadsheet", "notebook"):
+            self.assertIn(like, doc)
+        bans = doc.split("## Hard bans")[1]
+        for ban in ("cyan", "flat full-screen recordings", "40 s", "diagram layout", "debug breadcrumbs", "legal walls"):
+            self.assertIn(ban, bans)
+        self.assertNotIn("—", doc)
+
+    def test_plan_and_design_ask_and_ban(self):
+        plan = (SK / "steps" / "plan.md").read_text()
+        taste = plan.split("## Three taste questions")[1].split("## ")[0]
+        self.assertEqual(len(re.findall(r"^\d\. \*\*", taste, re.M)), 3)
+        for word in ("archetype", "motion intensity", "Palette and polarity", "Signature metaphor or a reference video"):
+            self.assertIn(word, taste)
+        self.assertIn("Taste    ", plan)
+        design = (SK / "steps" / "design.md").read_text()
+        for word in ("cyan cyberpunk grids", "flat full-screen recordings", "40 s or more on one surface", "same diagram layout twice", "debug breadcrumbs"):
+            self.assertIn(word, design)
+        self.assertIn("recipes/archetypes.md", design)
+
+    def test_motion_recipe_matches_the_blocks(self):
+        motion = (SK / "recipes" / "motion.md").read_text()
+        js = (SK / "blocks" / "motion.js").read_text()
+        for level in ("`editorial`", "`kinetic`", "`studio-3d`"):
+            self.assertIn(level, motion.split("## The motion intensity dial")[1].split("## Studio primitives")[0])
+        for move in ("camera", "scan", "flap", "roll", "highlight", "context", "layers", "sweep", "stamp", "packets", "beam", "threads", "shimmer", "waveform"):
+            self.assertIn(f"`{move}(", motion)
+            self.assertRegex(js, rf"\n    {move}\(", move)
+        self.assertIn("UIStage.mount", motion)
+        sfx = json.loads((SK / "assets" / "sfx" / "index.json").read_text())
+        rows = [r for r in motion.split("## Studio primitives")[1].split("## Principles")[0].splitlines() if r.startswith("| `")]
+        for row in rows:  # the Sound column names only real sound effects
+            for name in re.findall(r"`([a-z]+-[a-z]+)`", row.rstrip(" |").rsplit("|", 1)[1]):
+                self.assertIn(name, sfx, name)
+        music = (SK / "recipes" / "music.md").read_text()
+        for word in ("`noir-minimal`", "`cinematic-pulse`", "--track", "--archetype", "1.5 kHz"):
+            self.assertIn(word, music)
 
 
 if __name__ == "__main__":

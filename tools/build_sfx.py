@@ -1,4 +1,4 @@
-"""Build skills/pitch/assets/sfx/: a small, curated sound-effect set (33 files, under 1.5 MB).
+"""Build skills/pitch/assets/sfx/: a small, curated sound-effect set (38 files, under 1.5 MB).
 
 Usage (maintainers only; users never need this):
   uv run --no-project --with numpy python tools/build_sfx.py --kenney-dir <folder>   rebuild everything
@@ -11,8 +11,9 @@ Usage (maintainers only; users never need this):
   packs from kenney.nl ("Interface Sounds", "UI Audio", "Impact Sounds", "Casino Audio"), and put their
   sound files in <folder> under one subfolder per pack: interface/, ui/, impact/, casino/
   (e.g. <folder>/impact/impactPunch_heavy_002.ogg).
-- 14 sounds (whooshes, risers, a reverse swell, a sub drop, a downlifter, key and cursor clicks, a dither
-  dissolve, a polarity snap, a UI pop) are synthesized here from noise, impulses and sine sweeps. They are original to Pitch and released under CC0 like the rest.
+- 19 sounds (whooshes, risers, a reverse swell, a sub drop, a downlifter, key and cursor clicks, a dither
+  dissolve, a polarity snap, a UI pop, and the v0.4 foley: a paper slide, a tactile click, a lock thud, a scan sweep,
+  a sub hit) are synthesized here from noise, impulses and sine sweeps. They are original to Pitch and released under CC0 like the rest.
 Every file: mono, 48 kHz, Opus 64 kb/s, 5 ms fades, peak at -1 dBFS; recorded sounds have leading silence trimmed.
 """
 
@@ -66,6 +67,11 @@ SYNTH = {
     "swoosh-crisp": "short bright swoosh (0.3 s): card flips, quick editorial slides",
     "polarity-snap": "hard snap with a low thump: polarity/color flips, hard cuts",
     "ui-pop": "round bubble pop: badges, counters, small UI items appearing",
+    "paper-slide": "paper sliding on paper (0.5 s): sheets, layered cards fanning out, a highlighter pass",
+    "tactile-click": "dry tactile click with a little body: split-flap ticks, counters landing, a cursor on a real key",
+    "lock-thud": "a latch closing with a low thud (0.5 s): a barrier locking, a stamp landing",
+    "scan-sweep": "a fast bright scan sweep (0.6 s): scanner wipes, a scan line running down a page",
+    "sub-hit": "a short sub impact (0.9 s): a match cut, a reveal, the drop in a restrained cut",
 }
 
 
@@ -161,6 +167,39 @@ def synth(name: str) -> np.ndarray:
         n = int(1.5 * SR)
         t = np.arange(n) / n
         return sweep_filter(noise(n, 6), 5000, 150, q=1.8) * (1 - t) ** 1.5 * np.sin(np.pi * np.minimum(t * 8, 0.5))
+    if name == "paper-slide":
+        n = int(0.5 * SR)
+        p = np.arange(n) / n
+        rng = np.random.default_rng(14)
+        grit = 1 + 0.6 * (rng.random(n) < 0.004)  # paper fibres catching
+        return sweep_filter(noise(n, 14), 2200, 4200, q=0.9) * np.sin(np.pi * p ** 0.6) ** 2 * grit
+    if name == "tactile-click":
+        n = int(0.08 * SR)
+        t = np.arange(n) / SR
+        click = sweep_filter(noise(n, 15), 2600, 2200, q=5) * np.exp(-t * 140)
+        body = np.sin(2 * np.pi * 420 * t) * np.exp(-t * 60) * 0.7 + np.sin(2 * np.pi * 130 * t) * np.exp(-t * 40) * 0.5
+        return click + body
+    if name == "lock-thud":
+        n = int(0.5 * SR)
+        t = np.arange(n) / SR
+        latch = sweep_filter(noise(n, 16), 3000, 1800, q=4) * np.exp(-t * 160)
+        late = np.zeros(n)
+        k = int(0.035 * SR)  # the bolt seating a moment after the latch
+        late[k:] = sweep_filter(noise(n - k, 17), 1500, 900, q=3)[: n - k] * np.exp(-t[: n - k] * 120) * 0.6
+        thud = np.sin(2 * np.pi * np.cumsum(55 + 60 * np.exp(-t * 40)) / SR) * np.exp(-t * 9)
+        return np.tanh((latch + late + thud) * 1.4)
+    if name == "scan-sweep":
+        n = int(0.6 * SR)
+        p = np.arange(n) / n
+        hiss = sweep_filter(noise(n, 18), 800, 6500, q=2.2) * np.sin(np.pi * p) ** 1.5
+        hum = np.sin(2 * np.pi * np.cumsum(180 + 260 * p) / SR) * np.sin(np.pi * p) ** 2 * 0.25
+        return hiss + hum
+    if name == "sub-hit":
+        n = int(0.9 * SR)
+        t = np.arange(n) / SR
+        body = np.sin(2 * np.pi * np.cumsum(42 + 40 * np.exp(-t * 18)) / SR) * np.exp(-t * 4.5)
+        knock = sweep_filter(noise(n, 19), 600, 200, q=1.2) * np.exp(-t * 60) * 0.6
+        return np.tanh((body + knock) * 1.6)
     raise ValueError(name)
 
 

@@ -25,14 +25,25 @@ Probe quietly first (the pre-flight in `SKILL.md`). Interrupt before planning on
 
 If the current folder has no project or git root, ask once for the project path instead of searching around for it.
 
+## Three taste questions (ask them with the plan card, once)
+
+Ask all three together, each with your recommended answer from the project's domain, the user's words and the history, so "go" accepts all three:
+
+1. **Reveal archetype and motion intensity:** one of `fragmented-dark`, `cause-effect`, `physical-mechanism`, `editorial-broadsheet`, `lab-notebook` (`recipes/archetypes.md`), and the dial `editorial`, `kinetic` or `studio-3d` (`recipes/motion.md`).
+2. **Palette and polarity:** the project's colors in the three roles, and where the surface flips (dark to light, paper to ink). Never 40 s or more on one surface.
+3. **Signature metaphor or a reference video:** the one object or move that carries the idea (a gate, a filter, a scanner, a press), or a `--ref` video whose feel to borrow.
+
+The answers fill the `Taste` row. Music follows from the archetype (`compose.py --archetype`) unless the user names a genre or brings a track.
+
 ## The plan card (show it before building)
 
-Six lines plus the hooks, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
+Seven lines plus the hooks, nothing else. Fill it from what you read, `voice.py --probe` and the table above:
 
 ```
 Format   short 20 s + demo 90 s · effort standard · motion bold
+Taste    fragmented-dark · studio-3d · ink to paper at the reveal · signature: the scanner bar
 Look     terminal-noir · accent #39ff88 (from tailwind.config.js) · logo public/logo.svg
-Sound    breakbeat seed 12 variant 3 · sfx on the slams
+Sound    noir-minimal 108 BPM D minor (--archetype fragmented-dark) seed 12 · sfx on the scans
 Voice    Gemini Algenib "low, dry, quick" (ready)
 Proof    1) `tool convert sample.md` output  2) the diff it writes  3) README benchmark, with its caveat
 Say      go · faster · calmer · music only · elevenlabs · max effort · use ./ref.mp4 · other look

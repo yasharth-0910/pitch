@@ -1,6 +1,7 @@
 """Lay the voice-over on a rendered video: each line at its time, music dipped under it.
 
 Usage: python3 mix.py <video.mp4> <script.json> <out.mp4> [--scenes scenes.json] [--target youtube|social] [--levels]
+                     [--track music.wav [--track-from S]]
 - Sync check first (exit 1, nothing written, one line per problem): a VO clip starts more than 0.10 s before its scene
   or ends more than 0.25 s after it; two clips overlap; more than 3.5 s of dead air between lines that is not a
   marked hold; a clip runs past the end of the video.
@@ -11,7 +12,8 @@ Usage: python3 mix.py <video.mp4> <script.json> <out.mp4> [--scenes scenes.json]
   (script or scenes file), or "hold": true / "visual_hold": true on a scene.
 - Clips come from <script stem>-vo/NN.wav (made by voice.py).
 - The picture is copied untouched (frame 0 poster included). The video's own audio is the music bed;
-  with no audio stream the output has the voice alone.
+  with no audio stream the output has the voice alone. --track uses that file as the bed instead (a compose.py
+  --track cut, or any track from --track-from S seconds), trimmed or padded to the video.
 - How it mixes (config.json "audio"):
   1. voice and music are each brought to the same loudness (voice_lufs, music_lufs), so any voice
      provider or synth sits the same way;
@@ -159,6 +161,8 @@ def main() -> None:
     ap.add_argument("--scenes", type=Path)
     ap.add_argument("--target", choices=sorted(A["target_lufs"]), default="youtube")
     ap.add_argument("--levels", action="store_true")
+    ap.add_argument("--track", type=Path, help="a music file to use as the bed instead of the video's own audio")
+    ap.add_argument("--track-from", type=float, default=0.0, help="seconds into --track at video time 0")
     opt = ap.parse_args()
     video, script, out, target = opt.video, opt.script, opt.out, opt.target
     if out is None and not opt.levels:
@@ -166,6 +170,10 @@ def main() -> None:
     sc = json.loads(script.read_text())
     vo = script.with_name(script.stem + "-vo")
     dur, has_music = probe(video)
+    if opt.track:
+        if not opt.track.is_file():
+            sys.exit(f"missing {opt.track}")
+        has_music = True
     clips = [(vo / f"{i:02d}.wav", ln["t"]) for i, ln in enumerate(sc["lines"])]
     spans = []
     for i, (f, t) in enumerate(clips):
@@ -180,6 +188,10 @@ def main() -> None:
     print("sync: ok" if scenes else "sync: no scenes given, only overlaps, dead air and the video's end were checked")
 
     inputs = ["-i", str(video)] + [x for f, _ in clips for x in ("-i", str(f))]
+    bed = "[0:a]"
+    if opt.track:
+        inputs += ["-ss", f"{opt.track_from:.4f}", "-i", str(opt.track)]
+        bed = f"[{len(clips) + 1}:a]"
     voice = ";".join(
         f"[{n + 1}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={int(t * 1000)}:all=1[v{n}]"
         for n, (_, t) in enumerate(clips)
@@ -191,7 +203,8 @@ def main() -> None:
     )
     if has_music:
         graph += (
-            f";[0:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I={A['music_lufs']}:TP=-2:LRA=11,aresample=48000,"
+            f";{bed}aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={dur:.3f},atrim=0:{dur:.3f},"
+            f"loudnorm=I={A['music_lufs']}:TP=-2:LRA=11,aresample=48000,"
             f"volume='{duck_expr(spans)}':eval=frame[music]"
         )
     tgt = A["target_lufs"][target]

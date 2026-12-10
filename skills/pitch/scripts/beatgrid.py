@@ -1,6 +1,7 @@
 """Beat grid of a music track, so scene cuts can land on beats and a reveal on the drop.
 
 Usage: uv run --no-project --with numpy python beatgrid.py <track.(mp3|m4a|wav)> [--drop-at S] [--envelope out.js [--fps 30]]
+(To cut a track to the video and get music.cues.json like a composed one: compose.py --track <track>.)
 Prints BPM, beat length, the first beat, a bar-by-bar energy chart and drop candidates
 (the three biggest bar-to-bar rises in kick/bass energy; listen and pick one). With --drop-at S it prints the
 audioFrom value that puts the drop at S seconds into the video (use it in __render).
@@ -26,13 +27,12 @@ def load(path: str) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.float32)
 
 
-def main() -> None:
-    if {"-h", "--help"} & set(sys.argv[1:]):
-        print(__doc__)
-        sys.exit(0)
-    path = sys.argv[1]
-    drop_at = float(sys.argv[sys.argv.index("--drop-at") + 1]) if "--drop-at" in sys.argv else None
-    x = load(path)
+def analyze(x: np.ndarray, sr: int = SR) -> dict:
+    """Beat grid and drops of mono audio x at sr: bpm, beat, bar, first (the first beat), bars (bar start times),
+    energy (bass per bar), onsets (onset strength per bar), drops (up to 3 bar starts with the biggest rise in
+    kick/bass energy, in time order) and drop (the strongest of them). Also flux, low and fps for --envelope."""
+    if sr != SR:  # resample by interpolation: tempo and drops don't need more
+        x = np.interp(np.arange(int(len(x) * SR / sr)) * sr / SR, np.arange(len(x)), x)
     n = (len(x) - WIN) // HOP
     fr = np.lib.stride_tricks.sliding_window_view(x, WIN)[::HOP][:n] * np.hanning(WIN)
     spec = np.abs(np.fft.rfft(fr, axis=1))
@@ -47,23 +47,43 @@ def main() -> None:
     ac = np.correlate(seg, seg, "full")[len(seg) - 1 :]
     lags = np.arange(1, len(ac)) / fps
     ok = (60 / lags > 70) & (60 / lags < 180)
-    beat = lags[ok][np.argmax(ac[1:][ok])]
+    k = int(np.flatnonzero(ok)[np.argmax(ac[1:][ok])]) + 1  # lag in frames
+    y0, y1, y2 = ac[k - 1], ac[k], ac[k + 1] if k + 1 < len(ac) else ac[k]
+    beat = (k + 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2 + 1e-12)) / fps  # parabolic peak: sub-frame tempo
     # Phase: the offset whose grid collects the most onset strength.
     def score(off: float) -> float:
         idx = (np.arange(off, len(flux) / fps, beat) * fps).astype(int)
         return float(flux[idx[idx < len(flux)]].sum())
     first = max(np.arange(0, beat, 1 / fps), key=score)
     bar = 4 * beat
-    print(f"{path}: {60 / beat:.2f} BPM, beat {beat:.4f} s, bar {bar:.4f} s, first beat {first:.3f} s")
-
     t = np.arange(len(low)) / fps
     bars = np.arange(first, t[-1] - bar, bar)
     energy = np.array([low[(t >= s) & (t < s + bar)].mean() for s in bars])
     loud = np.array([flux[(t >= s) & (t < s + bar)].mean() for s in bars])
     rise = np.diff(energy)
     # Top three bass rises, in time order: tracks often have an early drop and a bigger later one.
-    cands = sorted(bars[1:][np.argsort(rise)[::-1][:3]]) if len(rise) else [first]
-    top = max(energy.max(), 1e-9)
+    order = np.argsort(rise)[::-1][:3] if len(rise) else []
+    drops = sorted(float(bars[1:][i]) for i in order) if len(rise) else [float(first)]
+    # Flux frame i sees an onset about half a window plus half a hop before it happens: report real times.
+    lag = (WIN / 2 + HOP / 2) / SR
+    drop = float(bars[1:][order[0]]) if len(rise) else float(first)
+    return {"bpm": float(60 / beat), "beat": float(beat), "bar": float(bar), "first": float((first + lag) % beat),
+            "bars": [float(v + lag) for v in bars], "energy": energy, "onsets": loud, "drops": [d + lag for d in drops], "drop": drop + lag,
+            "flux": flux, "low": low, "fps": fps}
+
+
+def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
+    path = sys.argv[1]
+    drop_at = float(sys.argv[sys.argv.index("--drop-at") + 1]) if "--drop-at" in sys.argv else None
+    x = load(path)
+    g = analyze(x)
+    beat, bar, first, bars, energy, loud, cands = g["beat"], g["bar"], g["first"], np.array(g["bars"]), g["energy"], g["onsets"], g["drops"]
+    low, fps = g["low"], g["fps"]
+    print(f"{path}: {60 / beat:.2f} BPM, beat {beat:.4f} s, bar {bar:.4f} s, first beat {first:.3f} s")
+    top = max(energy.max(), 1e-9) if len(energy) else 1e-9
     for i, s in enumerate(bars[:48]):
         mark = "  <- drop candidate" if any(abs(s - c) < 1e-6 for c in cands) else ""
         print(f"bar {i:3d} {s:7.3f} s  bass {'#' * int(30 * energy[i] / top):30s} onsets {loud[i]:6.1f}{mark}")

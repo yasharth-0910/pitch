@@ -1,8 +1,8 @@
 # Sound effects
 
-Pitch ships 33 small sounds in `$SK/assets/sfx/` (about 190 KB in total). All of them are CC0, so they need no credit and can't cause copyright claims:
+Pitch ships 38 small sounds in `$SK/assets/sfx/` (about 290 KB in total). All of them are CC0, so they need no credit and can't cause copyright claims:
 - 19 recorded sounds picked from Kenney's packs;
-- 14 sounds synthesized for Pitch (whooshes, a crisp swoosh, risers, swells, drops, key and cursor clicks, a dither dissolve, a polarity snap, a UI pop).
+- 19 sounds synthesized for Pitch (whooshes, a crisp swoosh, risers, swells, drops, key and cursor clicks, a dither dissolve, a polarity snap, a UI pop, and the studio foley: a paper slide, a tactile click, a lock thud, a scan sweep, a sub hit).
 
 `assets/sfx/index.json` lists every sound with its length and what it's for. Place a sound in `scene.js` with:
 
@@ -19,6 +19,11 @@ sfx("whoosh-short", b(8) - 0.2);     // name, time in seconds, optional gain (de
 | A cut or whip pan | `whoosh-short` (start it 0.15 to 0.25 s before the cut), `swoosh-crisp` for quick editorial slides and card flips |
 | A pixel or dither dissolve | `dither-dissolve` (spans the wipe) |
 | A polarity or color flip, a hard cut | `polarity-snap` |
+| A scanner wipe, a scan line down a page (`Motion.scan`, `Motion.sweep`) | `scan-sweep` |
+| Split-flap ticks, a counter landing, a click in `UIStage` (`ui.clicks`) | `tactile-click` |
+| A barrier locking, a stamp landing (`Motion.packets` hits, `Motion.stamp`) | `lock-thud` |
+| Sheets and layered cards sliding, a highlighter pass | `paper-slide` |
+| A match cut (`ui.liftEnd`), a restrained reveal (`noir-minimal`, `cinematic-pulse`) | `sub-hit` |
 | A big camera move, cube, flip | `whoosh-long` |
 | Building into a drop or reveal | `riser-2s`, `riser-4s` (end exactly on the hit), `reverse-swell` (into a cut) |
 | The drop, the big reveal | `hit-heavy` plus `sub-drop` underneath |

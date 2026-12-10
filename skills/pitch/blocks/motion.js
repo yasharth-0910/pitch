@@ -88,6 +88,48 @@
     down: "polygon(0% 0%, 100% 0%, 100% 0%, 0% 0%)",
   };
 
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  // Eased progress of a move at time t (0 before `at`, 1 after `at + dur`): every studio move is a pure function of t.
+  const prog = (t, at, dur, ease = "none") => gsap.parseEase(ease)(clamp01((t - at) / Math.max(dur, 1e-4)));
+  const smooth = (p) => p * p * (3 - 2 * p);
+  const host = (el) => el.offsetParent || el.parentElement;
+  const overlay = (el) => { Object.assign(el.dataset, { pitchOverlap: "ok", pitchOverlay: "ok" }); return el; };
+  const box = (style) => { const d = document.createElement("div"); Object.assign(d.style, { position: "absolute", pointerEvents: "none" }, style); return d; };
+  const relative = (el) => { if (getComputedStyle(el).position === "static") el.style.position = "relative"; return el; };
+  const cams = new Map(); // element -> its camera moves in time order (one ticker per element)
+
+  // Packets and a barrier, as data: which packets are where at time t. Each packet keeps one Y-lane; packets in a
+  // lane are a whole period apart, and a blocked packet is gone (life) before the next one in its lane arrives.
+  function packetPlan({ from = 0, to = 6, lockAt = 3, x = 0.62, lanes = 5, rate = 3, speed = 420, size = 10, seed = 1, width = 640, height = 360 } = {}) {
+    const period = lanes / rate, life = Math.min(0.6, period / 2), bar = x * width, list = [];
+    for (let L = 0; L < lanes; L++) {
+      const phase = mulberry(seed * 31 + L)() * period;
+      for (let s = from + phase - period; s < to; s += period) { // one starts off-frame so the lanes are busy at `from`
+        const hit = s + (bar + size) / speed; // reaches the barrier (it starts at x = -size)
+        list.push({ lane: L, y: ((L + 0.5) * height) / lanes, spawn: s, hit, blocked: hit >= lockAt });
+      }
+    }
+    const at = (t) => list.flatMap((p) => {
+      if (t < p.spawn) return [];
+      if (!p.blocked || t < p.hit) {
+        const px = -size + speed * (t - p.spawn);
+        return px > width + size ? [] : [{ lane: p.lane, x: px, y: p.y, blocked: false, alpha: 1 }];
+      }
+      const dt = t - p.hit;
+      if (dt > life) return [];
+      const back = 3 * size * Math.exp(-6 * dt) * Math.abs(Math.sin(18 * dt)); // damped recoil off the barrier
+      return [{ lane: p.lane, x: bar - size / 2 - back, y: p.y, blocked: true, alpha: 1 - dt / life }];
+    });
+    return { at, period, life, lanes: [...new Set(list.map((p) => p.y))], hits: list.filter((p) => p.blocked && p.hit <= to).map((p) => p.hit).sort((a, b) => a - b) };
+  }
+
+  // The motion intensity dial: defaults for the camera and which families a level allows (recipes/motion.md).
+  const DIAL = {
+    editorial: { push: 1.015, tilt: [0, 0], pan: [0, 0], parallax: 0, perspective: 1200, families: ["type", "mask", "cut"] },
+    kinetic: { push: 1.03, tilt: [2, -3], pan: [-24, 0], parallax: 0.5, perspective: 1200, families: ["type", "slam", "wipe", "split", "camera"] },
+    "studio-3d": { push: 1.045, tilt: [6, -10], pan: [-40, -12], parallax: 1, perspective: 1200, families: ["camera", "3d", "beam", "canvas", "object"] },
+  };
+
   window.Motion = {
     seed(n) { rand = mulberry(n); },
     chars,
@@ -383,6 +425,264 @@
       }
       const end = until ?? points[points.length - 1][2] + 0.6;
       tl.to(el, { opacity: 0, duration: 0.15 }, end);
+    },
+
+    // ---------- studio: dial, camera rig, mechanical transitions, accents ----------
+    // All of these are pure functions of time registered with Motion.every (no tweens to fight over, any seek order).
+    DIAL,
+    dial(level) {
+      if (!DIAL[level]) throw new Error(`Motion.dial: level must be ${Object.keys(DIAL).join(", ")}, not ${level}`);
+      return DIAL[level];
+    },
+    packetPlan,
+
+    // Virtual camera between two times: a continuous push (scale 1 to `push`), a pan (px) and a perspective tilt that
+    // eases from `tilt` to `tiltTo` ([rotateX, rotateY] degrees). planes: [{sel, depth}] move with the camera scaled by
+    // depth (0.3 a far background, 1 the subject, 1.6 a foreground), which is the multi-plane parallax.
+    // Several camera() calls on one element chain in time order: the latest one that has started wins.
+    camera(sel, from, to, { push = 1.045, pan = [0, 0], tilt = [0, 0], tiltTo = [0, 0], perspective = 1200, planes = [], ease = "sine.inOut" } = {}) {
+      const move = { from, to, push, pan, tilt, tiltTo, perspective, ease };
+      const apply = (el, m, t, depth = 1) => {
+        const p = prog(t, m.from, m.to - m.from, m.ease);
+        const s = 1 + (m.push - 1) * p * depth, x = m.pan[0] * p * depth, y = m.pan[1] * p * depth;
+        const rx = m.tilt[0] + (m.tiltTo[0] - m.tilt[0]) * p, ry = m.tilt[1] + (m.tiltTo[1] - m.tilt[1]) * p;
+        el.style.transform = depth === 1 || el._camMain
+          ? `perspective(${m.perspective}px) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotateX(${rx.toFixed(3)}deg) rotateY(${ry.toFixed(3)}deg) scale(${s.toFixed(5)})`
+          : `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${s.toFixed(5)})`;
+      };
+      const add = (el, depth) => {
+        if (!cams.has(el)) {
+          cams.set(el, []);
+          Motion.every((t) => {
+            const list = cams.get(el);
+            const m = [...list].reverse().find((c) => t >= c.from) || list[0];
+            apply(el, m, t, m.depthOf.get(el));
+          });
+        }
+        move.depthOf.set(el, depth);
+        cams.get(el).push(move);
+        cams.get(el).sort((a, b) => a.from - b.from);
+      };
+      move.depthOf = new Map();
+      $$(sel).forEach((el) => { el._camMain = true; add(el, 1); });
+      planes.forEach(({ sel: ps, depth = 0.5 }) => $$(ps).forEach((el) => add(el, depth)));
+    },
+
+    // Optical scanner wipe: a hard bar sweeps across `sel` and the element exists only behind it (clip-path, zero blur).
+    // from: the edge it starts at (left | right | top | bottom). The bar's color is the design's signature color.
+    scan(sel, at, { dur = 0.7, from = "left", color = "#fff", bar = 6, ease = "power2.inOut" } = {}) {
+      if (!["left", "right", "top", "bottom"].includes(from)) throw new Error(`Motion.scan: from must be left, right, top or bottom, not ${from}`);
+      $$(sel).forEach((el) => {
+        const b = overlay(box({ background: color, zIndex: String((+getComputedStyle(el).zIndex || 0) + 1), opacity: "0" }));
+        host(el).append(b);
+        const render = (t) => {
+          const p = prog(t, at, dur, ease), e = from === "left" || from === "top" ? p : 1 - p;
+          const pc = (v) => `${(v * 100).toFixed(3)}%`;
+          el.style.clipPath = p >= 1 ? "none" : {
+            left: `polygon(0% 0%, ${pc(e)} 0%, ${pc(e)} 100%, 0% 100%)`, right: `polygon(${pc(e)} 0%, 100% 0%, 100% 100%, ${pc(e)} 100%)`,
+            top: `polygon(0% 0%, 100% 0%, 100% ${pc(e)}, 0% ${pc(e)})`, bottom: `polygon(0% ${pc(e)}, 100% ${pc(e)}, 100% 100%, 0% 100%)`,
+          }[from];
+          const L = el.offsetLeft, T = el.offsetTop, W = el.offsetWidth, H = el.offsetHeight, horiz = from === "left" || from === "right";
+          Object.assign(b.style, horiz
+            ? { left: `${L + e * W - bar / 2}px`, top: `${T - bar}px`, width: `${bar}px`, height: `${H + 2 * bar}px` }
+            : { left: `${L - bar}px`, top: `${T + e * H - bar / 2}px`, width: `${W + 2 * bar}px`, height: `${bar}px` });
+          b.style.opacity = p > 0 && p < 1 ? "1" : "0";
+        };
+        render(-1e9);
+        Motion.every(render);
+      });
+    },
+
+    // Split-flap text: each character flips through `flips` glyphs (seeded) and lands on its letter, left to right.
+    // Style ".ch" in the design to make tiles. Hidden before its start.
+    flap(sel, at, { dur = 0.7, stagger = 0.045, flips = 7, glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", seed = 1 } = {}) {
+      const cs = chars(sel), finals = cs.map((c) => c.textContent);
+      Motion.every((t) => cs.forEach((c, i) => {
+        const p = (t - at - i * stagger) / dur;
+        c.style.opacity = p < 0 ? "0" : "1";
+        if (p >= 1 || p < 0 || finals[i].trim() === "") { c.textContent = finals[i]; c.style.transform = "none"; return; }
+        const k = Math.floor(p * flips), f = p * flips - k;
+        c.textContent = k >= flips - 1 ? finals[i] : glyphs[Math.floor(mulberry(seed * 7919 + i * 131 + k)() * glyphs.length)];
+        c.style.transform = `scaleY(${(0.2 + 0.8 * Math.abs(Math.cos(Math.PI * f))).toFixed(3)})`;
+      }));
+    },
+
+    // Slot-roll counter: every digit column rolls (0 to 9 and round) and lands on the final digit, the rightmost
+    // spinning most, like an odometer. fmt shapes the numbers (commas and units stay still). Real numbers only.
+    roll(sel, at, { from = 0, to = 100, dur = 1.2, fmt = (n) => String(Math.round(n)), ease = "power3.out", spins = 1 } = {}) {
+      $$(sel).forEach((el) => {
+        const end = fmt(to), start = fmt(from).padStart(end.length, " ").slice(-end.length);
+        el.textContent = "";
+        const cols = [...end].map((ch, i) => {
+          if (!/\d/.test(ch)) { const s = document.createElement("span"); s.textContent = ch; el.append(s); return null; }
+          const col = document.createElement("span");
+          Object.assign(col.style, { display: "inline-block", height: "1em", lineHeight: "1em", overflow: "hidden", verticalAlign: "-0.12em" });
+          const strip = document.createElement("span");
+          Object.assign(strip.style, { display: "block" });
+          for (let d = 0; d <= 10; d++) { const s = document.createElement("span"); s.style.display = "block"; s.style.height = "1em"; s.textContent = String(d % 10); strip.append(s); }
+          col.append(strip); el.append(col);
+          const a = /\d/.test(start[i]) ? +start[i] : 0, b = +ch;
+          const turns = (end.length - 1 - i + spins) * 10; // the rightmost digit spins most
+          return { strip, a, dist: turns + ((b - a + 10) % 10) };
+        }).filter(Boolean);
+        Motion.every((t) => {
+          const p = prog(t, at, dur, ease);
+          cols.forEach((c) => { const v = (c.a + c.dist * p) % 10; c.strip.style.transform = `translateY(${(-v).toFixed(4)}em)`; });
+        });
+      });
+    },
+
+    // Highlighter: a marker stroke grows behind `sel` left to right, like one pass of a pen.
+    highlight(sel, at, { dur = 0.45, color = "rgba(255,212,0,.55)", height = 0.42, skew = -8, ease = "power2.out" } = {}) {
+      $$(sel).forEach((el) => {
+        relative(el).style.isolation = "isolate";
+        const m = overlay(box({ left: "-0.12em", right: "-0.12em", bottom: "0.06em", height: `${height * 100}%`, background: color, zIndex: "-1", transformOrigin: "0 50%" }));
+        el.prepend(m);
+        Motion.every((t) => { m.style.transform = `skewX(${skew}deg) scaleX(${prog(t, at, dur, ease).toFixed(4)})`; });
+      });
+    },
+
+    // Zoom-out context reveal: starts pushed in `from` times on a point of `sel` (fractions), so only the detail fills
+    // the frame, then pulls back to show where it lives. Pair it with highlight on the detail.
+    context(sel, at, { from = 2.4, x = 0.5, y = 0.5, dur = 1.2, ease = "expo.inOut" } = {}) {
+      const els = $$(sel);
+      els.forEach((el) => { el.style.transformOrigin = `${x * 100}% ${y * 100}%`; });
+      Motion.every((t) => { const s = from + (1 - from) * prog(t, at, dur, ease); els.forEach((el) => { el.style.transform = `scale(${s.toFixed(5)})`; }); });
+    },
+
+    // Layered cards in 3D: cards stacked in one spot fan out in turn into a tilted spread, each `gap` px further back
+    // and `step` px across. Their shared parent becomes the 3D world.
+    layers(sel, at, { tilt = [16, -22], gap = 90, step = [70, 36], dur = 0.9, stagger = 0.12, perspective = 1400, ease = "expo.out" } = {}) {
+      const cards = $$(sel);
+      if (!cards.length) return;
+      Object.assign(cards[0].parentElement.style, { perspective: `${perspective}px`, transformStyle: "preserve-3d" });
+      cards.forEach((c, i) => { overlay(c); c.style.zIndex = String(cards.length - i); });
+      Motion.every((t) => cards.forEach((c, i) => {
+        const p = prog(t, at + i * stagger, dur, ease), q = prog(t, at, dur + stagger * cards.length, "sine.inOut");
+        c.style.transform = `rotateX(${(tilt[0] * q).toFixed(3)}deg) rotateY(${(tilt[1] * q).toFixed(3)}deg) translate3d(${(i * step[0] * p).toFixed(2)}px, ${(i * step[1] * p).toFixed(2)}px, ${(-i * gap * p).toFixed(2)}px)`;
+      }));
+    },
+
+    // Scan sweep: a hard scan line runs down each page in turn (`gap` s apart) and each scanned page takes a tint
+    // step. Stand the pages in a row with layers() or camera() tilt for the 3D read. Follow with stamp() for the verdict.
+    sweep(sel, at, { dur = 0.6, gap = 0.25, color = "#fff", tint = "rgba(255,255,255,.08)", bar = 4, ease = "power1.inOut" } = {}) {
+      $$(sel).forEach((page, i) => {
+        relative(page);
+        const wash = overlay(box({ inset: "0", background: tint, opacity: "0" })), line = overlay(box({ left: "0", right: "0", height: `${bar}px`, background: color, opacity: "0" }));
+        page.append(wash, line);
+        const t0 = at + i * gap;
+        Motion.every((t) => {
+          const p = prog(t, t0, dur, ease);
+          line.style.top = `${(p * page.offsetHeight - bar / 2).toFixed(2)}px`;
+          line.style.opacity = p > 0 && p < 1 ? "1" : "0";
+          wash.style.opacity = p.toFixed(3);
+        });
+      });
+    },
+
+    // Stamp: lands from big with a spring overshoot (back.out) and settles at a slight angle. Hidden before `at`.
+    stamp(sel, at, { from = 2.2, rot = -8, dur = 0.45, ease = "back.out(2.2)" } = {}) {
+      const els = $$(sel);
+      Motion.every((t) => {
+        const p = prog(t, at, dur, ease);
+        els.forEach((el) => {
+          el.style.opacity = t < at ? "0" : "1";
+          el.style.transform = `rotate(${(rot * (2 - p)).toFixed(3)}deg) scale(${(from + (1 - from) * p).toFixed(5)})`;
+        });
+      });
+    },
+
+    // Barrier lock: packets stream left to right in fixed Y-lanes; at `lockAt` a barrier slams down at `x` (a fraction
+    // of the box) and every packet that reaches it after that recoils and fades instead of passing. Draws on a canvas
+    // inside `sel`. Returns { hits: impact times (for sfx("lock-thud")), lanes: the lane Ys }.
+    packets(sel, { from = 0, to = 6, lockAt = 3, x = 0.62, lanes = 5, rate = 3, speed = 420, size = 10, seed = 1, colors = {} } = {}) {
+      const el = $$(sel)[0];
+      const col = { packet: "#f2f0ea", blocked: "#ff5a1f", barrier: "#f2f0ea", ...colors };
+      const c = document.createElement("canvas");
+      c.width = el.offsetWidth; c.height = el.offsetHeight;
+      Object.assign(c.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
+      relative(el).append(c);
+      const plan = packetPlan({ from, to, lockAt, x, lanes, rate, speed, size, seed, width: c.width, height: c.height });
+      if (speed * (plan.period - plan.life) < 4 * size) console.warn("Motion.packets: rate too high for the lanes; packets would touch");
+      const ctx = c.getContext("2d");
+      Motion.every((t) => {
+        ctx.clearRect(0, 0, c.width, c.height);
+        const drop = prog(t, lockAt - 0.14, 0.14, "power4.in"); // the barrier slams down into place on lockAt
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = col.barrier;
+        ctx.fillRect(x * c.width - size * 0.3, -c.height + drop * c.height, size * 0.6, c.height);
+        plan.at(t).forEach((p) => {
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.blocked ? col.blocked : col.packet;
+          ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+        });
+        ctx.globalAlpha = 1;
+      });
+      return { hits: plan.hits, lanes: plan.lanes };
+    },
+
+    // Beam: a short bright segment travels along SVG paths (stroke dash), `stagger` s apart; every > 0 repeats it until
+    // `to`. Several thin paths with a stagger make data threads. Stroke color and width come from the design.
+    beam(sel, at, { dur = 1.2, len = 0.18, stagger = 0, every = 0, to = Infinity, ease = "sine.inOut" } = {}) {
+      $$(sel).forEach((path, i) => {
+        const L = path.getTotalLength ? path.getTotalLength() : 1000;
+        path.style.strokeDasharray = `${len * L} ${L * 2}`;
+        Motion.every((t) => {
+          let s = at + i * stagger;
+          if (every > 0 && t > s) s += Math.max(0, Math.min(Math.floor((t - s) / every), Math.floor((to - s - dur) / every))) * every;
+          const p = prog(t, s, dur, ease);
+          path.style.strokeDashoffset = (len * L - p * (1 + len) * L).toFixed(2);
+          path.style.opacity = t >= s && t <= s + dur && t <= to ? "1" : "0";
+        });
+      });
+    },
+    // Data threads: dashes marching along SVG paths at `speed` px/s between two times (a steady flow, not a hit).
+    threads(sel, from, to, { dash = [6, 14], speed = 120 } = {}) {
+      const paths = $$(sel);
+      paths.forEach((p) => { p.style.strokeDasharray = dash.join(" "); });
+      Motion.every((t) => paths.forEach((p, i) => {
+        p.style.strokeDashoffset = (-(Math.min(Math.max(t, from), to) - from) * speed * (1 + 0.15 * (i % 3))).toFixed(2);
+        p.style.opacity = t >= from && t <= to ? "1" : "0";
+      }));
+    },
+    // Shimmer: a thin bright line passes across `sel` (a hard-edged gradient, no blur); every > 0 repeats until `to`.
+    shimmer(sel, at, { dur = 0.9, color = "rgba(255,255,255,.55)", width = 0.05, angle = 105, every = 0, to = Infinity } = {}) {
+      $$(sel).forEach((el) => {
+        relative(el);
+        const sh = overlay(box({ inset: "0", opacity: "0", mixBlendMode: "screen", borderRadius: "inherit" }));
+        el.append(sh);
+        Motion.every((t) => {
+          let s = at;
+          if (every > 0 && t > s) s += Math.max(0, Math.min(Math.floor((t - s) / every), Math.floor((to - s - dur) / every))) * every;
+          const p = prog(t, s, dur, "power1.inOut"), c = -width + p * (1 + 2 * width);
+          sh.style.background = `linear-gradient(${angle}deg, transparent ${((c - width) * 100).toFixed(2)}%, ${color} ${(c * 100).toFixed(2)}%, transparent ${((c + width) * 100).toFixed(2)}%)`;
+          sh.style.opacity = t >= s && t <= s + dur ? "1" : "0";
+        });
+      });
+    },
+    // Waveform: frame-stepped bars on a canvas inside `sel`, keyed to t (seeded), or to the music's energy with env
+    // (beatgrid.py --envelope, offset = audioFrom). For voice lines, listening states, audio products.
+    waveform(sel, { from = 0, to = Infinity, bars = 48, color = "#f2f0ea", seed = 1, env, offset = 0, gap = 0.35, fps = 30 } = {}) {
+      const el = $$(sel)[0];
+      const c = document.createElement("canvas");
+      c.width = el.offsetWidth; c.height = el.offsetHeight;
+      Object.assign(c.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
+      relative(el).append(c);
+      const ctx = c.getContext("2d"), r = mulberry(seed);
+      const waves = Array.from({ length: 3 }, () => [1 + r() * 3, r() * 6.28, 0.6 + r() * 2.4]);
+      Motion.every((t) => {
+        ctx.clearRect(0, 0, c.width, c.height);
+        if (t < from || t > to) return;
+        const ft = Math.floor(t * fps) / fps; // frame-stepped: one look per video frame
+        const e = env ? Math.pow((env.values || [])[Math.min(env.values.length - 1, Math.max(0, Math.round((ft + offset) * env.fps)))] || 0, 1.5) : 1;
+        const w = c.width / bars;
+        ctx.fillStyle = color;
+        for (let i = 0; i < bars; i++) {
+          const v = waves.reduce((a, [k, ph, sp]) => a + Math.sin((i / bars) * k * 6.28 + ph + ft * sp * 6.28), 0) / 3;
+          const h = c.height * (0.08 + 0.92 * Math.abs(v) * e);
+          ctx.fillRect(i * w + (w * gap) / 2, (c.height - h) / 2, w * (1 - gap), h);
+        }
+      });
     },
 
     // ---------- audio-reactive ----------

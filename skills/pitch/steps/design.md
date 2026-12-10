@@ -2,6 +2,8 @@
 
 The template has no look. Design this project's video from its own brand, its subject and its users, and write `## Design` in the plan.
 
+**Two archetypes, two jobs.** The reveal archetype (`recipes/archetypes.md`, chosen in the taste questions) sets framing, pacing, polarity and transitions; the look archetype (below) sets palette, type and motif. Write both, plus the motion dial, in `## Design`.
+
 **Start from an archetype** (below) when there is no `--ref`, then fit it to the project: the project's own colors and fonts take the archetype's three color roles and type slots. A `--ref` informs the feel instead. The archetype gives structure, motif, pacing and sound, never a reason to drop the project's brand.
 
 **Never pick a default archetype, and never pick by list order.** Choose from, in this order: what the user asked for, a `--ref`, the extracted brand, then the project's actual domain:
@@ -50,6 +52,11 @@ Strict three-color systems: `ink` (darkest), `paper` (lightest), one `accent`, u
 ## Anti-slop banlist (visual)
 
 These read as AI-made templates. Never ship them, whatever the motion level:
+- neon-blue or cyan cyberpunk grids as the default for "futuristic" or "AI";
+- flat full-screen recordings with only a basic zoom: stage them (`blocks/ui-stage.js`, a device, a wall, a cropped component);
+- 40 s or more on one surface or gradient: plan the polarity shifts (`recipes/archetypes.md`);
+- the same diagram layout twice (three boxes and two arrows, a hub and spokes);
+- debug breadcrumbs, cookie banners or legal walls on a hero frame;
 - dark purple or violet glowing SaaS gradient cards, glows behind everything;
 - plain Inter (or the default system sans) everywhere with no type decision behind it;
 - flat, unframed screenshots on a black background: frame them (device, browser chrome, a 3D wall, a crop with a rule, a polarity card);

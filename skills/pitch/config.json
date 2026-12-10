@@ -90,6 +90,9 @@
       9,
       14
     ],
+    "sparse_genres": ["noir-minimal", "calm", "ambient-pulse"],
+    "foley": ["paper-slide", "scan-sweep", "whoosh-short", "whoosh-long", "swoosh-crisp", "swish-short", "tactile-click"],
+    "sparse_foley_db": -5,
     "target_lufs": {
       "youtube": -14,
       "social": -16

@@ -8,9 +8,12 @@
 //   --still: one frame at time S as an image (thumbnails, social cards), plus <file>-small.png at YouTube's
 //   small thumbnail size (168 px wide) to check it still reads.
 // The page must define (template/scene.js does):
-//   window.__render = { width, height, fps?, out, music?, audioFrom?, poster?, sfx? }   out and music are relative to the page
+//   window.__render = { width, height, fps?, out, music?, audioFrom?, poster?, sfx?, genre? }   out and music are relative to the page
 //   sfx: [{ name, t, gain }]: a sound from $SK/assets/sfx/<name>.ogg (or a path relative to the page) at time t,
-//   mixed over the music (template scene.js fills it with sfx(name, at, gain)).
+//   mixed over the music (template scene.js fills it with sfx(name, at, gain)). genre: the music's genre; on a sparse
+//   bed (config.json audio.sparse_genres: noir-minimal, calm, ambient-pulse) the foley transients (audio.foley: paper
+//   slides, scan sweeps, whooshes, tactile clicks) go audio.sparse_foley_db (-5 dB) quieter, so they stay tactile
+//   instead of hissy; dense genres (kinetic, cinematic-pulse) keep their full punch.
 //   window.__duration (s), window.__ready (Promise), window.__seek(t) (Promise that resolves once the frame is painted)
 // Frames are piped straight into ffmpeg, never stored, so a 10 minute video needs no extra disk.
 // With `poster`, frame 0 shows the frame at that time (feeds use frame 0 as the thumbnail) and <out>.jpg is written.
@@ -36,6 +39,7 @@ const FITCHECK = require("./fitcheck.cjs");
 const PERFCHECK = require("./perfcheck.cjs");
 const PREVIEW = require("./preview.cjs");
 const srgbPNG = require("./srgb.cjs");
+const AUDIO = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config.json"), "utf8")).audio;
 
 const argv = process.argv.slice(2);
 const target = argv.find((a) => a.endsWith(".html") || a.startsWith("http"));
@@ -135,6 +139,8 @@ app.whenReady().then(async () => {
     chains.push("[1:a]aresample=48000,aformat=channel_layouts=stereo[m0]");
   }
   const sfxDir = path.join(__dirname, "..", "assets", "sfx");
+  const sparse = AUDIO.sparse_genres.includes(cfg.genre);
+  if (sparse && (cfg.sfx || []).some((s) => AUDIO.foley.includes(s.name))) console.log(`sparse bed (${cfg.genre}): foley sound effects ${AUDIO.sparse_foley_db} dB`);
   for (const s of cfg.sfx || []) {
     const at = s.t - from;
     if (at < 0 || at >= len) continue;
@@ -143,7 +149,7 @@ app.whenReady().then(async () => {
     const k = ins.filter((x) => x === "-i").length + 1;
     ins.push("-i", file);
     const ms = Math.round(at * 1000);
-    chains.push(`[${k}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${s.gain ?? 0.8},adelay=${ms}|${ms}[m${chains.length}]`);
+    chains.push(`[${k}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${((s.gain ?? 0.8) * (sparse && AUDIO.foley.includes(s.name) ? 10 ** (AUDIO.sparse_foley_db / 20) : 1)).toFixed(4)},adelay=${ms}|${ms}[m${chains.length}]`);
   }
   // Input 0 is the picture; the sounds are inputs 1 and up.
   const audio = (gain = 0, limit = 0.89) => chains.length

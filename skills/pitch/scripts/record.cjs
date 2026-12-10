@@ -9,7 +9,10 @@
 //   whose URL contains that text (default: the first page). The viewport override is cleared again when done.
 // Both modes force the viewport and the device scale factor (default 1440x900 at 2x: 2880x1800 frames), so a
 // recording never comes out at the display's own scale. --url paints offscreen and keeps up with 30 fps at 2x;
-// --cdp-url goes through CDP screenshots, about 15 fps at 2x (frames carry their real times, so playback stays exact).
+// --cdp-url keeps 3 CDP screenshots in flight (PNG with optimizeForSpeed), so the app's encode, the transfer and the
+// decode here overlap: a heavy canvas at 2880x1800 went from 3.2 to 7.6 fps captured, a light page keeps up with 30.
+// Frames carry their real times, so playback stays exact. PNG on purpose: CDP's JPEG and screencast
+// frames come out in the display's profile (P3 on a Mac) and lose the page's true sRGB colors.
 // actions.json: { "allow": [], "allow_hosts": [], "actions": [
 //   { "do": "goto", "url": "http://localhost:3000/" },
 //   { "do": "waitForSelector", "selector": "#search", "timeout": 10000 },
@@ -177,23 +180,29 @@ app.whenReady().then(async () => {
   const encoded = new Promise((ok, no) => enc.on("close", (c) => (c === 0 ? ok() : no(new Error(`ffmpeg exited with ${c} while encoding frames`)))));
   const grab = async () => {
     if (START) while (!painted) await sleep(10);
-    let img = START ? painted : nativeImage.createFromBuffer(Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    let img = START ? painted : nativeImage.createFromBuffer(Buffer.from((await send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true })).data, "base64"));
     const { width, height } = img.getSize();
     if (width !== PW || height !== PH) img = img.resize({ width: PW, height: PH, quality: "best" });
     return img.toBitmap();
   };
+  const DEPTH = START ? 1 : 3; // screenshots in flight (attach mode); stamped when asked for, written in order
   const frames = [], events = [];
   const T0 = performance.now(), now = () => (performance.now() - T0) / 1000;
   let recording = true;
   const shoot = (async () => {
+    const pending = [];
+    const write = async ({ t, px }) => {
+      if (!enc.stdin.write(await px)) await once(enc.stdin, "drain");
+      frames.push({ file: `f${String(frames.length + 1).padStart(5, "0")}.${FORMAT}`, t: Math.round(t * 1000) / 1000 });
+    };
     for (let k = 0; recording; ) {
       await sleep((k / FPS - now()) * 1000);
       if (!recording) break;
-      const t = now();
-      if (!enc.stdin.write(await grab())) await once(enc.stdin, "drain");
-      frames.push({ file: `f${String(frames.length + 1).padStart(5, "0")}.${FORMAT}`, t: Math.round(t * 1000) / 1000 });
+      pending.push({ t: now(), px: grab() });
+      if (pending.length >= DEPTH) await write(pending.shift());
       k = Math.max(k + 1, Math.ceil(now() * FPS));
     }
+    for (const p of pending) await write(p);
     enc.stdin.end();
     await encoded;
   })();

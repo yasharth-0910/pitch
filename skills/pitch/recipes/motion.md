@@ -32,7 +32,7 @@ Every one registers with `Motion.every`, so it needs `Motion.tick(t)` in `__seek
 | `waveform(sel, {env})` | a Canvas2D waveform, frame-stepped at 30 fps, seeded or driven by the track's energy | none |
 | `UIStage.mount(el, {...})` (`blocks/ui-stage.js`) | the staged 3D UI frame: a real capture or a frame sequence in a lit 3D world (tilt, soft shadow, vignette), a vector cursor with click ripples, smooth scroll, and a match-cut zoom where one element lifts off and fills the frame (`ui.liftEnd` is the cut) | `tactile-click` on `ui.clicks`, `sub-hit` on the match cut |
 
-**Staging real screens:** never a flat full-screen recording with a basic zoom. Put it in `UIStage` (or a `wall.js` wall, a device, a cropped component), crop away browser chrome, debug breadcrumbs and legal text before the capture goes in, and cut on `ui.liftEnd` to a scene that starts on the same element.
+**Staging real screens:** never a flat full-screen recording with a basic zoom. Put it in `UIStage` (or a `wall.js` wall, a device, a cropped component), crop away browser chrome, debug breadcrumbs and legal text before the capture goes in, and cut on `ui.liftEnd` to a scene that starts on the same element. Crop at semantic edges (a whole panel, card, window or row), never through a text column or mid-word; to keep the eye on one card, dim and blur the rest (`focus`) rather than slicing it off (`recipes/archetypes.md`, "Clean crops").
 
 ## Principles (every level)
 
@@ -47,7 +47,8 @@ Every one registers with `Motion.every`, so it needs `Motion.tick(t)` in `__seek
 9. **Crisp, not blurry.** Never put a CSS `filter: blur()` transition or an SVG `<feTurbulence>` noise overlay on a full-frame layer: headless Chromium re-rasterizes it every frame (renders slow to a crawl) and blur-fades look mushy. Move with `clip-path` (`maskIn`), opacity and transform; for texture use a small pre-baked grain image or the canvas grain in `blocks/`. `focus` is for one card or screenshot, not the stage. `render.cjs` prints `SLOW RENDER` when it finds either.
 10. **Two or three families, never all of them.** Pick 2 or 3 move families from the catalog below (say type, transitions and energy) that fit the style vocabulary, and use only those for the whole video. Higher motion levels mean more density, layering and beat locks *within* those families, not more kinds of effect. A video that uses every move looks like a demo reel of the library, not like the project.
 11. **Masks contain their scene.** Whatever an `iris`, `maskIn` or `shutter` reveals lives inside the masked element. Overlays outside it (SVG lines, canvas bursts, cursors) start after the reveal finishes, or they peek out around the opening mask.
-12. **Seekable or it doesn't exist.** Everything must be a tween on the timeline or a pure function of time (`Motion.every`). No `setTimeout`, no CSS animations, no `Math.random()`: use the seeded moves.
+12. **Reveals land with the word.** A word or name on screen finishes revealing on the spoken word or slightly before it (0 to 0.15 s early), never mid-reveal while it is said (`Shior` on screen as the voice says "Shiori"). Time the end of the reveal from the word times in `<type>-words.json` (`captions.py`), not its start.
+13. **Seekable or it doesn't exist.** Everything must be a tween on the timeline or a pure function of time (`Motion.every`). No `setTimeout`, no CSS animations, no `Math.random()`: use the seeded moves.
 
 ## The move catalog
 
@@ -97,6 +98,7 @@ Pick one per video in the design pass, the one that fits the project's subject a
 - **Take stills at the middle of every transition** and every big move, not just the settled frames. Look for elements popping in early, layers covering the scene, blank frames, and anything visible outside a mask while it opens.
 - **Count the families** in the plan's move list. More than 3 means cut some, even at `insane`.
 - **Partial-render the peak** (`render.cjs --from A --to B`) and play it. Rhythm can't be judged from stills.
+- **Holds:** `stills.cjs --audit` samples every beat's whole span 0.5 s apart (pass the script with `--scenes` for the real scene edges), so a frozen opening or a frozen stamp or stat is a DEAD HOLD: advice over 1.2 s, blocking over 2.5 s. Keep something alive (a slow push, a drift, a cursor, a counter) or cut the beat shorter. A drift alone doesn't save a shot: one that shows nothing new for over 5 s is SAME SHOT, blocking for the first shot (the hook can't be 7 s of papers floating).
 - **Readability:** key lines settled for 0.3 s per word, even at `insane`.
 - **Seek order:** a move that looks right in order but wrong when seeked alone is broken; stills and the render only seek forward, but each frame must still be right on its own.
 - **Safety:** no more than 3 flashes per second (`Motion.flash` enforces it), no full-frame red flashes, no strobing patterns.

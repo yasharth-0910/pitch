@@ -965,9 +965,9 @@ class BlockTests(unittest.TestCase):
     def test_stills_audit_and_font_fallback(self):
         self.need_runtime()
         (self.tmp / "p.html").write_text("""<!doctype html><html><body style="margin:0;background:#000">
-<div id="s" style="position:absolute;inset:0;display:grid;place-content:center;font:700 90px 'NoSuchFontXyz', sans-serif"></div>
+<div id="s" style="position:absolute;inset:0;display:grid;place-content:center;font:700 120px/1 'NoSuchFontXyz', sans-serif"></div>
 <script src="gsap.min.js"></script><script>
-const s = document.getElementById("s"), scenes = [["#f2f0ea", "#121417", "One"], ["#f2f0ea", "#121417", "One"], ["#777", "#7a7a7a", "Two"], ["#121417", "#f2f0ea", "Three"]];
+const s = document.getElementById("s"), scenes = [["#f2f0ea", "#121417", "One"], ["#f2f0ea", "#121417", "One"], ["#777", "#7a7a7a", "Two"], ["#121417", "#f2f0ea", "Six"]];
 const show = (t) => { const k = Math.min(3, Math.floor(t)); s.style.background = scenes[k][0]; s.style.color = scenes[k][1]; s.textContent = scenes[k][2]; };
 window.__render = { width: 640, height: 360, fps: 10, out: "o.mp4" }; window.__duration = 4; window.__ready = Promise.resolve(true);
 window.__seek = (t) => { show(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
@@ -1725,8 +1725,9 @@ class V032AuditTests(unittest.TestCase):
     def audit(self, body: str, *extra: str, css: str = "", render: str = "") -> tuple[int, dict]:
         (self.tmp / "p.html").write_text(f"""<!doctype html><html><head><style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#101418;color:#f2f0ea;font:700 48px Georgia,serif}}
 div{{box-sizing:border-box}} .a{{position:absolute}} .hero{{position:absolute;left:20px;top:30px;width:280px;height:110px;background:#f2f0ea;color:#101418}} {css}</style></head><body>{body}
-<script>window.__render = {{ width: 640, height: 360, fps: 10, out: "o.mp4" }}; window.__duration = 4; window.__ready = Promise.resolve(true);
+<script>window.__render = {{ width: 640, height: 360, fps: 10, out: "o.mp4" }}; window.__duration = 1.2; window.__ready = Promise.resolve(true);
 window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));{render}</script></body></html>""")
+        # 1.2 s long: these pages test geometry, and a static beat any longer is a DEAD HOLD of its own
         r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "p.html"), str(self.tmp / "st"), "1", "--audit", "--json", *extra],
                            capture_output=True, text=True, timeout=120)
         report = json.loads(r.stdout.strip().splitlines()[-1])
@@ -1788,7 +1789,7 @@ window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnim
         bar = '<div class="hero">Ship it</div><div class="a" style="left:0;right:0;top:{top}px;height:34px;background:#333;font-size:18px">build · test · ship</div>'
         self.assertEqual(self.codes(bar.format(top=60)), {"OVERLAP"})  # a pipeline bar printed over the UI
         self.assertEqual(self.codes(bar.format(top=146)), set())
-        tight = ('<div class="a" style="left:20px;top:20px;line-height:.82;font-size:56px"><div>Tight</div><div>lines</div></div>')
+        tight = ('<div class="a" style="left:20px;top:44px;width:280px;text-align:center;line-height:.82;font-size:56px"><div>Tight</div><div>lines</div></div>')  # centered on dark
         self.assertEqual(self.codes(tight), set())  # tight leading in one headline is not an overlap
 
     def test_floating_overlay_and_dead_band(self):
@@ -1937,7 +1938,7 @@ class V032ManifestTests(unittest.TestCase):
         entry = market["plugins"][0]
         self.assertEqual(market["owner"]["name"], "Yasharth Singh")
         for m in (load("plugin.json"), load(".claude-plugin/plugin.json"), load(".codex-plugin/plugin.json"), entry):
-            self.assertEqual(m["version"], "0.4.1")
+            self.assertEqual(m["version"], "0.4.2")
             self.assertEqual(m["author"], {"name": "Yasharth Singh", "url": "https://github.com/yasharth-0910"})
             self.assertEqual(m["homepage"], "https://pitch.yasharth.xyz")
             self.assertEqual(m["repository"], "https://github.com/yasharth-0910/pitch")
@@ -2403,13 +2404,16 @@ class V040MotionAuditTests(unittest.TestCase):
 const frame = (v, moved = 0) => {{ const b = Buffer.alloc(64 * 36 * 4, v); for (let i = 0; i < moved; i++) b[i * 4] = 255 - v; return b; }};
 const run = (frames) => M.stillFor(frames.map((px, i) => ({{ t: i * 0.5, px }})));
 console.log(JSON.stringify({{
-  times: M.times(1, 4, 10), capped: M.times(1, 1.8, 10), end: M.times(9, null, 10),
+  times: M.times(1, 4, 10), capped: M.times(1, 1.8, 10), end: M.times(9, Infinity, 10), whole: M.times(0, 4, 10, 1.25),
+  span: M.stillSpan([0, 0.5, 1, 1.5, 2].map((t) => ({{ t, px: frame(20, t === 0.5 ? 300 : 0) }}))),
   frozen: run([frame(20), frame(20), frame(20), frame(20)]), caret: run([frame(20), frame(20, 3), frame(20), frame(20, 3)]),
   moving: run([frame(20), frame(20, 300), frame(20), frame(20, 300)]), half: run([frame(20), frame(20, 300), frame(20, 300), frame(20, 300)]),
   limit: M.LIMIT }}))""")
         d = json.loads(out)
-        self.assertEqual(d["times"], [1, 1.5, 2, 2.5, 3])
+        self.assertEqual(d["times"], [1, 1.5, 2, 2.5, 3, 3.5])  # the beat's whole span, not just its first 2 s
         self.assertEqual(d["capped"], [1, 1.5])  # stops before the next audited beat
+        self.assertEqual(d["whole"], [0, 0.5, 1, 1.25, 1.5, 2, 2.5, 3, 3.5])  # from the span's start, the audited time included
+        self.assertEqual(d["span"], [1, 2])  # where the longest frozen stretch is
         self.assertEqual(d["end"], [9, 9.5])  # and before the end
         self.assertEqual(d["frozen"], 1.5)
         self.assertEqual(d["caret"], 1.5)  # a blinking caret is not motion
@@ -2440,7 +2444,7 @@ window.__seek = (t) => {{ {seek} return new Promise((r) => requestAnimationFrame
         return [{i["code"] for i in f["issues"] if blocking is None or i["blocking"] == blocking} for f in report["frames"][1:]]
 
     # The page is 640x360, seen in a 320x180 window: positions below are in that window's pixels.
-    HERO = '<div id="h" class="a" style="left:30px;top:30px;width:180px;height:90px;background:#f2f0ea;color:#101418">Ship it</div>'
+    HERO = '<div id="h" class="a" style="left:20px;top:30px;width:280px;height:110px;background:#f2f0ea;color:#101418">Ship it</div>'  # fills the frame: no VOID
 
     def test_dead_hold_flags_frozen_beats_only(self):
         frozen = self.audit(self.HERO)
@@ -2448,8 +2452,9 @@ window.__seek = (t) => {{ {seek} return new Promise((r) => requestAnimationFrame
         self.assertEqual([("DEAD HOLD" in c) for c in self.codes(frozen, False)], [True, True, True])
         drift = self.audit(self.HERO, seek='document.getElementById("h").style.transform = `translateX(${t * 30}px)`;')
         self.assertFalse(any("DEAD HOLD" in c for c in self.codes(drift)), drift)
-        short = self.audit(self.HERO, times=("1", "2"))  # beat 1 lasts 1 s: too short to call
-        self.assertEqual([("DEAD HOLD" in c) for c in self.codes(short)], [False, True])
+        short = self.audit(self.HERO, times=("1", "2"))  # beat 1 runs from 0 (the opening) to 2: 1.5 s frozen, advice
+        self.assertEqual([("DEAD HOLD" in c) for c in self.codes(short, False)], [True, False])
+        self.assertEqual([("DEAD HOLD" in c) for c in self.codes(short, True)], [False, True])  # 2 to 7 s frozen: blocks
 
     def test_repeated_layout_across_three_scenes(self):
         diagram = ('<div class="a" style="left:15px;top:20px;width:100px;height:70px;background:#2a2f36"></div>'
@@ -2463,7 +2468,7 @@ window.__seek = (t) => {{ {seek} return new Promise((r) => requestAnimationFrame
 
     def test_centered_hero_on_dark_space_is_a_composition(self):
         centered = '<div class="a" style="left:115px;top:65px;width:90px;height:50px;background:#f2f0ea"></div>'
-        self.assertFalse(any("UNDERSIZED HERO" in c for c in self.codes(self.audit(centered, times=("1",)))))
+        self.assertFalse(any({"UNDERSIZED HERO", "VOID"} & c for c in self.codes(self.audit(centered, times=("1",)))))
         corner = centered.replace("left:115px;top:65px", "left:10px;top:10px")
         self.assertIn("UNDERSIZED HERO", self.codes(self.audit(corner, times=("1",)), True)[0])
         light = self.audit(centered.replace("#f2f0ea", "#101418"), times=("1",), css="html,body{background:#e8e6e1}")
@@ -3707,6 +3712,316 @@ class V041DocsTests(unittest.TestCase):
             self.assertIn(term, callout, term)
         for script in ("record.cjs", "clips.py"):
             self.assertIn(f"$SK/scripts/{script}", readme)
+
+
+
+class V042HardeningTests(unittest.TestCase):
+    """v0.4.2: VOID and EMPTY HALF, holds sampled across the whole beat, caption contrast on the real pixels,
+    sparse-bed foley, pipelined attach capture, and the craft, pacing and casting rules in the docs."""
+
+    OFFLINE = ("test_caption_legibility_math_and_frosted_plate", "test_docs_cover_the_hardening", "test_same_shot_math")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pitch-test-"))
+        if self._testMethodName in self.OFFLINE:
+            return
+        self.e = electron()
+        if not self.e:
+            self.skipTest("runtime not installed (setup.py --install)")
+
+    # The page is 640x360, seen in a 320x180 window: positions below are in that window's pixels.
+    def audit(self, body: str, times=("1",), duration=1.2, seek="", css="", extra=()) -> dict:
+        (self.tmp / "p.html").write_text(f"""<!doctype html><html><head><style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#0b0c0e;color:#f2f0ea;font:700 40px Georgia,serif}}
+.a{{position:absolute}} {css}</style></head><body>{body}
+<script>window.__render = {{ width: 640, height: 360, fps: 10, out: "o.mp4" }}; window.__duration = {duration}; window.__ready = Promise.resolve(true);
+window.__seek = (t) => {{ {seek} return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); }};</script></body></html>""")
+        r = subprocess.run([self.e, str(SCRIPTS / "stills.cjs"), str(self.tmp / "p.html"), str(self.tmp / "st"), *times, "--audit", "--json", *extra],
+                           capture_output=True, text=True, timeout=180)
+        report = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(r.returncode, 0 if report["ok"] else 1, report)
+        return report
+
+    @staticmethod
+    def blocking(report: dict) -> list[set]:
+        return [{i["code"] for i in f["issues"] if i["blocking"]} for f in report["frames"][1:]]
+
+    @staticmethod
+    def details(report: dict, code: str) -> list[str]:
+        return [i["detail"] for f in report["frames"][1:] for i in f["issues"] if i["code"] == code]
+
+    def test_void_and_empty_half_block_without_flagging_staged_frames(self):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=600x340:d=1", "-frames:v", "1", str(self.tmp / "shot.png")], check=True)
+        strip = '<div class="a" style="left:10px;top:84px;width:300px;height:12px;background:#f2f0ea"></div>'
+        digit = '<div class="a" style="left:0;right:0;top:30px;text-align:center;font-size:110px;line-height:1">7</div>'
+        pane = ('<div class="a" style="left:0;top:0;width:160px;height:180px;background:#f2f0ea;color:#101418;font-size:22px;padding:14px;box-sizing:border-box">'
+                'Your notes stay on this laptop, in plain files</div>')  # the right half: black, nothing on it
+        for name, body, want in (("a lone strip", strip, "VOID"), ("a lone giant digit", digit, "VOID"), ("a split with a dead pane", pane, "EMPTY HALF")):
+            self.assertIn(want, self.blocking(self.audit(body))[0], name)
+        staged = ('<div class="a" style="left:0;right:0;top:8px;text-align:center;font-size:30px">Search every note</div>'
+                  '<img class="a" src="shot.png" style="left:50px;top:52px;width:220px;height:120px">')
+        both = pane + '<div class="a" style="left:176px;top:20px;width:128px;font-size:24px;line-height:1.2">Found in 0.2 s, on this laptop</div>'
+        card = '<div class="a" style="left:20px;top:30px;width:280px;height:110px;background:#f2f0ea;color:#101418">Ship it</div>'
+        for name, body in (("a staged screen", staged), ("a split with both panes", both), ("a big card", card)):
+            got = self.blocking(self.audit(body))[0]
+            self.assertFalse(got & {"VOID", "EMPTY HALF"}, (name, got))
+        # data-pitch-minimal excuses a sparse beat only while it moves
+        marked = strip.replace('class="a"', 'class="a" data-pitch-minimal="true"')
+        drift = 'document.querySelector(".a").style.transform = `translateY(${Math.sin(t * 4) * 6}px)`;'
+        self.assertFalse(self.blocking(self.audit(marked, seek=drift))[0] & {"VOID", "UNDERSIZED HERO"})
+        frozen = self.audit(marked, duration=4)
+        self.assertIn("VOID", self.blocking(frozen)[0])
+        self.assertIn("doesn't excuse a beat frozen", self.details(frozen, "VOID")[0])
+        self.assertIn("EMPTY HALF", self.blocking(self.audit(pane.replace('class="a"', 'class="a" data-pitch-minimal="true"', 1), seek=drift))[0])
+
+    HERO = '<div id="h" class="a" style="left:20px;top:30px;width:280px;height:110px;background:#f2f0ea;color:#101418">Ship it</div>'
+    @staticmethod
+    def awake(*frozen: tuple[float, float]) -> str:  # the hero drifts, except inside the frozen spans
+        cond = " || ".join(f"(t >= {a} && t < {b})" for a, b in frozen) or "false"
+        return f'document.getElementById("h").style.transform = ({cond}) ? "none" : `translateX(${{Math.sin(t * 5) * 8}}px)`;'
+
+    def test_dead_hold_spans_the_whole_beat(self):
+        # A sleepy opening: frozen from 0 to 3.5 s, then alive. One audited time at 4 s (alive) used to see nothing.
+        sleepy = self.audit(self.HERO, times=("4",), duration=8, seek=self.awake((0, 3.5)))
+        self.assertIn("DEAD HOLD", self.blocking(sleepy)[0], sleepy)
+        self.assertIn("(0 to 3 s)", self.details(sleepy, "DEAD HOLD")[0])
+        # A frozen stamp or stat in the middle of a beat audited at 1 s, while the first 2 s after it barely moved.
+        stat = self.audit(self.HERO, times=("1",), duration=8, seek=self.awake((2, 5.5)))
+        self.assertIn("DEAD HOLD", self.blocking(stat)[0])
+        self.assertIn("(2 to 5 s)", self.details(stat, "DEAD HOLD")[0])
+        # With the script's real scene spans: the hook is frozen, the proof scene moves.
+        (self.tmp / "teaser.json").write_text(json.dumps({"scenes": [{"id": "hook", "start": 0, "end": 3.5}, {"id": "proof", "start": 3.5, "end": 8}]}))
+        scened = self.audit(self.HERO, times=("1", "5"), duration=8, seek=self.awake((0, 3.5)), extra=("--scenes", str(self.tmp / "teaser.json")))
+        hook, proof = self.blocking(scened)
+        self.assertIn("DEAD HOLD", hook)
+        self.assertNotIn("DEAD HOLD", proof)
+        # Alive the whole way: nothing.
+        alive = self.audit(self.HERO, times=("1", "5"), duration=8, seek=self.awake())
+        self.assertFalse(any("DEAD HOLD" in {i["code"] for i in f["issues"]} for f in alive["frames"]), alive)
+
+    def test_caption_contrast_reads_the_real_pixels_and_captions_js_fixes_it(self):
+        shutil.copy(SK / "blocks" / "captions.js", self.tmp)
+        words = {"lines": [{"t0": 0.2, "t1": 1.15, "words": [{"w": "Notes", "t0": 0.2, "t1": 0.5}, {"w": "stay", "t0": 0.55, "t1": 0.8},
+                                                                {"w": "local.", "t0": 0.85, "t1": 1.15}]}]}
+        body = ('<div class="a" style="left:20px;top:16px;width:280px;height:100px;background:#2a231f;font-size:44px;text-align:center;line-height:100px">Shiori</div>'
+                '<div id="subs" class="a" style="left:0;right:0;top:128px;text-align:center;font:700 26px Georgia,serif"></div>'
+                '<script src="captions.js"></script><script>const cap = Captions.mount(document.getElementById("subs"), '
+                + json.dumps(words) + ', { style: "karaoke", contrast: CONTRAST });</script>')
+        ink = "html,body{background:#181412}"
+        orange = ink + ".cw{color:#f2f0ea}.cw.on{color:#b4501e}"  # burnt orange spoken word on dark ink
+        dim = ink + ".cw{color:#4a403a}.cw.on{color:#ffd9a0}"     # dark base words on dark ink
+        off = self.audit(body.replace("CONTRAST", "0"), times=("0.6",), css=orange, seek="cap.render(t);")
+        self.assertIn("CAPTION CONTRAST", self.blocking(off)[0], off)
+        found = self.details(off, "CAPTION CONTRAST")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('"stay" (the spoken word)', found[0])
+        self.assertIn("#181412", found[0])  # the real background behind it, read from the pixels
+        base = self.details(self.audit(body.replace("CONTRAST", "0"), times=("0.6",), css=dim, seek="cap.render(t);"), "CAPTION CONTRAST")
+        self.assertEqual(sorted(d.split('"')[1] for d in base), ["Notes", "local."])  # base words count too
+        for css in (orange, dim):
+            fixed = self.audit(body.replace("CONTRAST", "4.5"), times=("0.6",), css=css, seek="cap.render(t);")
+            self.assertNotIn("CAPTION CONTRAST", self.blocking(fixed)[0], fixed)
+
+    def test_caption_legibility_math_and_frosted_plate(self):
+        js = (SK / "blocks" / "captions.js").read_text()
+        out = node_eval(
+            "const vm=require('vm');const ctx={window:{},document:{elementsFromPoint:()=>[]},getComputedStyle:(e)=>({backgroundColor:e.bg,paddingLeft:'0px'})};"
+            f"vm.createContext(ctx);vm.runInContext({json.dumps(js)},ctx);const C=ctx.window.Captions;"
+            "const el=(bg)=>({bg,style:{},dataset:{},innerHTML:'',prepend(){},querySelector(){return null},querySelectorAll(){return []}});"
+            "const solid=el('rgb(0, 0, 0)'),kept=el('rgb(0, 0, 0)'),clear=el('rgba(0, 0, 0, 0)'),W={lines:[]};"
+            "C.mount(solid,W);C.mount(kept,W,{plate:'keep'});C.mount(clear,W);"
+            "const fg=[180,80,30,1],ink=[24,20,18],paper=[250,248,240],up=C.legible(fg,ink);"
+            "console.log(JSON.stringify({before:C.ratio(fg,ink),up,after:C.ratio(up,ink),paper:C.legible(fg,paper),"
+            "solid:solid.style,kept:kept.style,clear:clear.style,data:solid.dataset}))")
+        d = json.loads(out)
+        self.assertLess(d["before"], 4.5)  # #b4501e on #181412: about 3.6:1
+        self.assertGreaterEqual(d["after"], 4.5)
+        r, g, b = d["up"]
+        self.assertTrue(r > g > b, d["up"])  # still orange, only brighter
+        self.assertEqual(d["paper"], [180, 80, 30])  # already reads on paper: untouched
+        self.assertEqual(d["solid"]["backgroundColor"], "rgba(0, 0, 0, 0.62)")  # an opaque black slab becomes frosted
+        self.assertIn("blur(", d["solid"]["backdropFilter"])
+        self.assertTrue(d["solid"]["borderRadius"] and d["solid"]["padding"] and d["solid"]["width"] == "fit-content")
+        self.assertEqual(d["kept"], {})
+        self.assertEqual(d["clear"], {})  # no plate, nothing added
+        self.assertEqual(d["data"]["pitchCaptions"], "true")
+
+    def test_problems_between_stills_block_when_they_last(self):
+        # The settled still at 1 s is fine; the frame goes blank later in the beat. 1.5 s of it blocks, 0.4 s doesn't.
+        gone = lambda a, b: f'document.getElementById("h").style.visibility = (t >= {a} && t < {b}) ? "hidden" : "";' + self.awake()
+        long = self.audit(self.HERO, times=("1",), duration=5, seek=gone(2, 3.6))
+        self.assertIn("VOID", self.blocking(long)[0], long)
+        self.assertIn("from 2 to 3.5 s", self.details(long, "VOID")[0])
+        short = self.audit(self.HERO, times=("1",), duration=5, seek=gone(2, 2.4))
+        self.assertNotIn("VOID", self.blocking(short)[0], short)
+
+    def test_same_shot_math(self):
+        out = node_eval(
+            f"const M=require({json.dumps(str(SCRIPTS / 'motioncheck.cjs'))});"
+            "const px=(v,n=0)=>{const b=new Uint8Array(100*4).fill(v);for(let i=0;i<n;i++)b.fill(255,i*4,i*4+3);return b;};"
+            # a drift that changes 30% of the frame against the shot's first sample, then a real cut at 7 s
+            "const drift=[...Array(16).keys()].map(k=>({t:k/2,px:k<14?px(20,(k%4)*10):px(200)}));"
+            "const cuts=[...Array(16).keys()].map(k=>({t:k/2,px:px(Math.floor(k/4)%2?200:20)}));"
+            "console.log(JSON.stringify({drift:M.sameShots(drift),cuts:M.sameShots(cuts),half:M.differs(px(20),px(20,50))}))")
+        d = json.loads(out)
+        self.assertEqual(d["drift"], [[0, 7]])
+        self.assertEqual(d["cuts"], [])
+        self.assertEqual(d["half"], 0.5)
+
+    def test_same_shot_blocks_a_drifting_opening(self):
+        # The hero drifts for 6.5 s (every sample moves, so no DEAD HOLD), then the next scene arrives.
+        cut = lambda at: f'document.getElementById("h").style.background = t < {at} ? "#f2f0ea" : "#2f6bff";' + self.awake()
+        sleepy = self.audit(self.HERO, times=("3", "8"), duration=10, seek=cut(6.5))
+        self.assertIn("SAME SHOT", self.blocking(sleepy)[0], sleepy)
+        self.assertIn("(0 to 6.5 s)", self.details(sleepy, "SAME SHOT")[0])
+        self.assertNotIn("DEAD HOLD", {i["code"] for i in sleepy["frames"][1]["issues"]})
+        hooked = self.audit(self.HERO, times=("1", "8"), duration=10, seek=cut(2))
+        self.assertFalse(self.blocking(hooked)[0] & {"SAME SHOT"}, hooked)
+        self.assertNotIn("SAME SHOT", {i["code"] for i in hooked["frames"][2]["issues"]})  # the end card may hold
+
+    def test_unmarked_caption_words_and_stale_blocks(self):
+        # Hand-made .cw spans (an old captions.js never marked its box) are still measured: orange on paper.
+        words = '<div class="a" style="left:0;right:0;top:120px;text-align:center;font:700 26px Georgia,serif"><span class="cw">Never</span> <span class="cw on">guess.</span></div>'
+        paper = "html,body{background:#f3ede2}.cw{color:#181412}.cw.on{color:#ec6636}"
+        hero = '<div class="a" style="left:20px;top:10px;width:280px;height:100px;background:#181412"></div>'
+        got = self.audit(hero + words, css=paper)
+        self.assertIn('"guess." (the spoken word) is 2.8:1', " ".join(self.details(got, "CAPTION CONTRAST")))
+        self.assertEqual(got["stale_blocks"], [])
+        (self.tmp / "captions.js").write_text("// an old copy\n" + (SK / "blocks" / "captions.js").read_text())
+        self.assertEqual(self.audit(hero + words, css=paper)["stale_blocks"], ["captions.js"])
+        shutil.copy(SK / "blocks" / "captions.js", self.tmp)
+        self.assertEqual(self.audit(hero + words, css=paper)["stale_blocks"], [])
+
+    def test_captions_fold_per_word_plates_and_skip_hidden_layers(self):
+        shutil.copy(SK / "blocks" / "captions.js", self.tmp)
+        words = {"lines": [{"t0": 0, "t1": 3, "words": [{"w": "Never", "t0": 0, "t1": 1}, {"w": "a", "t0": 1, "t1": 1.5}, {"w": "guess.", "t0": 1.5, "t1": 3}]}]}
+        (self.tmp / "p.html").write_text("""<!doctype html><html><head><style>html,body{margin:0;width:640px;height:360px;overflow:hidden}
+.sc{position:absolute;inset:0}#paper{background:#f3ede2}#ink{background:#181412;opacity:0}
+#subs{position:absolute;left:40px;right:40px;top:280px;text-align:center;font:700 30px Georgia,serif;color:#181412}
+#subs .on{color:#ec6636}#subs.plate{color:#f3ede2}#subs.plate .cw{background:#181412;box-shadow:0 0 0 8px #181412}</style></head>
+<body><section id="paper" class="sc"></section><section id="ink" class="sc"></section><div id="subs" class="plate"></div>
+<script src="captions.js"></script><script>const subs = document.getElementById("subs");
+const cap = Captions.mount(subs, WORDS, { style: "karaoke", chunk: 3 });
+window.__ready = Promise.resolve(true);
+window.__seek = (t) => { subs.className = t < 1 ? "plate" : ""; cap.render(t); return true; };</script></body></html>""".replace("WORDS", json.dumps(words)))
+        probe = r"""
+const { app, BrowserWindow } = require("electron");
+const { pathToFileURL } = require("node:url");
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 640, height: 360, useContentSize: true, show: false, paintWhenInitiallyHidden: true,
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+  await win.loadURL(pathToFileURL(process.argv[2]).href);
+  const js = (s) => win.webContents.executeJavaScript(s);
+  await js("window.__ready");
+  const at = async (t) => { await js(`window.__seek(${t})`); return js(`(() => { const on = subs.querySelector(".cw.on"), s = getComputedStyle(subs);
+    const rgb = (c) => c.match(/[\\d.]+/g).map(Number); // \\d: this runs inside a template literal
+    return { pill: s.backgroundColor, blur: s.backdropFilter, word: getComputedStyle(on).backgroundColor, shadow: getComputedStyle(on).boxShadow,
+      ratio: Captions.ratio(rgb(getComputedStyle(on).color), [243, 237, 226]) }; })()`); };
+  console.log(JSON.stringify({ plate: await at(0.5), paper: await at(2) }));
+  app.quit();
+}).catch((e) => { console.log(JSON.stringify({ fatal: e.message })); app.exit(1); });
+"""
+        (self.tmp / "probe.cjs").write_text(probe)
+        r = subprocess.run([self.e, str(self.tmp / "probe.cjs"), str(self.tmp / "p.html")], capture_output=True, text=True, timeout=120)
+        d = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("fatal", d, d)
+        self.assertEqual(d["plate"]["pill"], "rgba(24, 20, 18, 0.62)")  # the black box behind each word became one pill
+        self.assertIn("blur(", d["plate"]["blur"])
+        self.assertEqual((d["plate"]["word"], d["plate"]["shadow"]), ("rgba(0, 0, 0, 0)", "none"))
+        self.assertEqual(d["paper"]["pill"], "rgba(0, 0, 0, 0)")  # no per-word boxes any more: no pill
+        # Orange on paper, under a hidden (opacity 0) ink scene stacked above it: judged on the paper, and fixed.
+        self.assertGreaterEqual(d["paper"]["ratio"], 4.5, d)
+
+    def test_sparse_bed_softens_foley_in_the_render_mix(self):
+        def render(genre: str) -> tuple[str, float, float]:
+            d = self.tmp / genre
+            d.mkdir()
+            (d / "p.html").write_text("""<!doctype html><html><body style="margin:0;background:#000"><script>
+window.__render = { width: 160, height: 90, fps: 10, out: "o.mp4", genre: "%s", sfx: [{ name: "scan-sweep", t: 0.5, gain: 0.4 }, { name: "sub-hit", t: 2, gain: 0.4 }] };
+window.__duration = 3.5; window.__ready = Promise.resolve(true);
+window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+</script></body></html>""" % genre)
+            r = subprocess.run([self.e, str(SCRIPTS / "render.cjs"), str(d / "p.html")], capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            mix = load_script_module("mix")
+            return r.stdout, mix.mean_db(d / "o.mp4", 0.5, 1.1), mix.mean_db(d / "o.mp4", 2.0, 2.9)
+
+        noir_log, noir_foley, noir_hit = render("noir-minimal")
+        kin_log, kin_foley, kin_hit = render("kinetic")
+        self.assertIn("sparse bed (noir-minimal): foley sound effects -5 dB", noir_log)
+        self.assertNotIn("sparse bed", kin_log)
+        self.assertAlmostEqual(kin_foley - noir_foley, 5, delta=1)  # the scan sweep is 5 dB down on the sparse bed
+        self.assertAlmostEqual(kin_hit, noir_hit, delta=0.5)  # a sub hit is not foley: full weight on both
+
+    def test_attach_capture_is_pipelined_and_keeps_true_colors(self):
+        rec = V041RecordTests("test_attach_mode_over_a_debug_port")
+        rec.setUp()
+        try:
+            port = free_port()
+            (rec.tmp / "dev.cjs").write_text(DEV_APP)
+            dev = subprocess.Popen([rec.e, str(rec.tmp / "dev.cjs"), rec.url, str(port), str(rec.tmp / "profile")],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                import time
+                import urllib.request
+                for _ in range(100):
+                    try:
+                        pages = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1).read())
+                        if any(p.get("url", "").startswith(rec.url) for p in pages):
+                            break
+                    except OSError:
+                        pass
+                    time.sleep(0.2)
+                r = rec.record("--cdp-url", f"http://127.0.0.1:{port}", out="fast", fps="30")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                # One blocking screenshot at a time managed about 14 fps here; three in flight keep up with about 29.
+                m = rec.check(rec.tmp / "fast", min_fps=20)  # also: exact sRGB red, green and blue, ordered real times
+                self.assertTrue(all(b["t"] - a["t"] > 0 for a, b in zip(m["frames"], m["frames"][1:])))
+            finally:
+                dev.terminate()
+                dev.wait(timeout=20)
+        finally:
+            rec.tearDown()
+        src = (SCRIPTS / "record.cjs").read_text()
+        self.assertIn('format: "png", optimizeForSpeed: true', src)  # PNG: CDP's JPEG comes out in the display's profile
+        self.assertIn("const DEPTH = START ? 1 : 3", src)
+
+    def test_docs_cover_the_hardening(self):
+        doc = lambda *p: (SK.joinpath(*p)).read_text()
+        arche, motion, plan, design, voice, sound, check, caps, teaser = (
+            doc("recipes", "archetypes.md"), doc("recipes", "motion.md"), doc("steps", "plan.md"), doc("steps", "design.md"),
+            doc("steps", "voice.md"), doc("recipes", "sound.md"), doc("steps", "check.md"), doc("recipes", "captions.md"), doc("recipes", "teaser.md"))
+        for term in ("flat CSS rectangle", "more than 2 beats", "whiteboard", "[Your computer] | [Outside servers]", "rubber stamp",
+                     "once on the end card", "mid-word", "semantic edges", "VOID", "EMPTY HALF"):
+            self.assertIn(term, arche, term)
+        for term in ("mid-word", "Reveals land with the word", "`Shior`", "--scenes", "blocking over 2.5 s"):
+            self.assertIn(term, motion, term)
+        for term in ("within 2.5 s", "within 6 s", "28 to 35 s", "65 to 80 words", "42 s"):
+            self.assertIn(term, plan, term)
+        for term in ("flat CSS-rectangle props", "whiteboard", "rubber stamps", "twice on the end card", "mid-word", "within 2.5 s", "28 to 35 s",
+                     "frosted pill"):
+            self.assertIn(term, design, term)
+        for term in ("Cast the voice to the cut's mood", "`noir-minimal`, `minimal-tech`", "`cinematic-pulse`", "Never pair a slow, upbeat tutorial voice",
+                     "dry, low, crisp"):
+            self.assertIn(term, voice, term)
+        for name in ("Algenib", "Iapetus", "Orus", "Alnilam", "Gacrux", "Kore", "Schedar", "Umbriel", "Algieba"):  # real Gemini voices only
+            self.assertIn(f'"{name}"', (SCRIPTS / "voice.py").read_text(), name)
+        for term in ("Sparse beds soften foley", "5 dB quieter", "`audio.sparse_genres`"):
+            self.assertIn(term, sound, term)
+        for term in ("VOID", "EMPTY HALF", "CAPTION CONTRAST", "--scenes", "frozen for over 1.2 s", "SAME SHOT", "1 s or more", "STALE BLOCK"):
+            self.assertIn(term, check, term)
+        self.assertIn("SAME SHOT", motion)
+        self.assertIn('plate: "keep"', caps)
+        self.assertIn("opaque boxes behind each word", caps)
+        self.assertIn("4.5:1", caps)
+        self.assertIn("28 to 35 s", teaser)
+        cfg = json.loads((SK / "config.json").read_text())["audio"]
+        self.assertEqual(cfg["sparse_genres"], ["noir-minimal", "calm", "ambient-pulse"])
+        self.assertLessEqual(-6, cfg["sparse_foley_db"])
+        self.assertLessEqual(cfg["sparse_foley_db"], -4)
+        self.assertTrue({"paper-slide", "scan-sweep", "whoosh-short", "tactile-click"} <= set(cfg["foley"]))
+        self.assertIn("genre: CONFIG.genre", (SK / "template" / "scene.js").read_text())
+        for path in (*SK.glob("steps/*.md"), *SK.glob("recipes/*.md")):
+            self.assertNotIn("—", path.read_text(), path.name)  # no em dashes in the docs
 
 
 if __name__ == "__main__":

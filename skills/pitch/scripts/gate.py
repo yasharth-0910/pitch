@@ -6,9 +6,14 @@ Usage: python3 gate.py <final.mp4> --audit <audit.json> (--type short|teaser|dem
 Exit 0 only when everything passes:
   video   exists, not empty, ffprobe reads a video stream with the expected size and fps, duration above 0
   audio   when there is an audio stream: -16 to -12 LUFS, true peak at or under -1.0 dBTP
-  sync    with --script (a voiced video): every VO clip inside its scene, no overlaps, no unmarked dead air
+  sync    with --script (a voiced video): every VO clip inside its scene, no overlaps, no unmarked dead air, and every
+          line voiced on the same model (meta.json; a mix of models changes the timbre mid-video)
   stills  the audit.json written by `stills.cjs ... --audit` has no blocking problem and is newer than the scene
   srt     --srt, else <video name without -vo>.srt when it exists: ordered cues, none past the video
+  deliverables  when the video sits in demo-output/: only deliverables there (<type>.mp4, -vo.mp4, .jpg, .srt, .txt,
+          -thumb*.jpg, social-card.png, their -small.png previews). Fails on drafts and scratch (teaser-v2.mp4,
+          -preview.mp4, -part.mp4), leftovers of a video that is gone, and thumbnails or a social card older than the
+          last full render (its poster) they belong to: move them to $WORK/old/
   repo    with --repo, when DIR is in a git repo: no modified tracked files. With --baseline (the snapshot taken at the
           start), files the user had already modified are fine as long as the run left them exactly as they were;
           a new modification, or a change to one of those files, still fails
@@ -20,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -59,6 +65,34 @@ def audit_problems(report: Path) -> list[str]:
         if newer:
             out.append(f"stale: {', '.join(sorted(newer)[:3])} changed after the audit, run it again")
     return out
+
+
+KEEP = re.compile(rf"^(?:({'|'.join(FORMATS)})(?:\.(?:mp4|jpg|srt|txt)|-vo\.mp4|-thumb(?:-\w+)?\.jpg)|social-card\.png)$")
+
+
+def out_problems(out: Path) -> list[str]:
+    """Drafts, leftovers and stale images in demo-output/: iterating leaves teaser-v2.mp4 or an old social card behind."""
+    files = {f.name: f for f in out.iterdir() if f.is_file() and not f.name.startswith(".")}
+    made = {n: f.stat().st_mtime for n, f in files.items()}
+    last = {k: made.get(f"{k}.jpg", made.get(f"{k}.mp4")) for k in FORMATS if f"{k}.mp4" in files}  # the poster: full renders only
+    bad = []
+    for name in sorted(files):
+        if name.endswith("-small.png"):  # render.cjs --still's 168 px check, kept next to its image
+            stem = name.removesuffix("-small.png")
+            if f"{stem}.png" not in files and f"{stem}.jpg" not in files:
+                bad.append(f"{name}: preview of an image that is gone")
+            continue
+        m = KEEP.match(name)
+        kind = m and m.group(1)
+        if not m:
+            bad.append(f"{name}: not a deliverable (a draft, preview or scratch file)")
+        elif kind and kind not in last:
+            bad.append(f"{name}: left from a {kind} video that is no longer here")
+        elif kind and "-thumb" in name and made[name] < last[kind]:
+            bad.append(f"{name}: made before the last {kind} render, render it again from the current page")
+        elif name == "social-card.png" and last and made[name] < min(last.values()):
+            bad.append(f"{name}: made before every video here was rendered, render it again from the current page")
+    return bad + ["move these to $WORK/old/ (or render the stale ones again); demo-output/ holds only the current deliverables"] if bad else []
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -157,11 +191,18 @@ def main() -> None:
             bad.append("a voice script was given but the video has no audio")
         if not bad:
             bad = mix.sync_problems(sc["lines"], [mix.clip_len(c) for c in clips], info["duration"], *mix.load_scenes(sc, o.scenes))
+        meta = clips[0].parent / "meta.json" if clips else None
+        used = {m for k, m in json.loads(meta.read_text()).get("models", {}).items() if int(k) < len(clips)} if meta and meta.exists() else set()
+        if len(used) > 1:
+            bad.append(f"lines were voiced on different models ({', '.join(sorted(used))}), so the voice changes mid-video: "
+                       f"voice.py speak {o.script} --model <one of them> re-voices them all in one take")
         check("sync", bad)
     check("stills", audit_problems(o.audit))
     srt = o.srt or o.video.with_name(o.video.stem.removesuffix("-vo") + ".srt")
     if info and (o.srt or srt.exists()):
         check("srt", srt_problems(srt.read_text(), info["duration"]) if srt.is_file() else [f"{srt} is missing"])
+    if o.video.parent.name == "demo-output" and o.video.parent.is_dir():
+        check("deliverables", out_problems(o.video.parent))
     if o.repo and git(o.repo, "rev-parse", "--is-inside-work-tree").returncode == 0:
         check("repo", repo_problems(o.repo, o.baseline))
         if git(o.repo, "check-ignore", "-q", "demo-output/").returncode != 0:

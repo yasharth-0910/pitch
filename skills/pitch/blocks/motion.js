@@ -220,11 +220,14 @@
     },
 
     // ---------- transitions (out scene, in scene, at = the cut) ----------
-    whip(tl, outSel, inSel, at, { dir = "left", dist = 1400, dur = 0.32 } = {}) {
+    // Crisp by default: a full-frame blur re-rasterizes every frame (slow headless renders, mushy smears).
+    // blur: N opts back in for a small layer.
+    whip(tl, outSel, inSel, at, { dir = "left", dist = 1400, dur = 0.32, blur = 0 } = {}) {
       const s = dir === "left" ? -1 : 1, axis = dir === "up" || dir === "down" ? "y" : "x", sv = dir === "up" ? -1 : s;
-      tl.to(outSel, { [axis]: sv * dist, filter: "blur(24px)", duration: dur, ease: "power3.in" }, at - dur)
-        .set(outSel, { opacity: 0, [axis]: 0, filter: "blur(0px)" }, at)
-        .fromTo(inSel, { opacity: 1, [axis]: -sv * dist, filter: "blur(24px)" }, { [axis]: 0, filter: "blur(0px)", duration: dur * 1.3, ease: "power3.out", immediateRender: false }, at);
+      const fx = (px) => (blur ? { filter: `blur(${px}px)` } : {});
+      tl.to(outSel, { [axis]: sv * dist, ...fx(blur), duration: dur, ease: "power3.in" }, at - dur)
+        .set(outSel, { opacity: 0, [axis]: 0, ...fx(0) }, at)
+        .fromTo(inSel, { opacity: 1, [axis]: -sv * dist, ...fx(blur) }, { [axis]: 0, ...fx(0), duration: dur * 1.3, ease: "power3.out", immediateRender: false }, at);
     },
     push(tl, outSel, inSel, at, { dir = "left", dur = 0.6, ease = "expo.inOut" } = {}) {
       const W = stage().offsetWidth, H = stage().offsetHeight;
@@ -294,7 +297,8 @@
     parallax(tl, layers, from, to, { dist = 260, axis = "x" } = {}) {
       layers.forEach(([sel, depth]) => tl.fromTo(sel, { [axis]: dist * depth }, { [axis]: -dist * depth, duration: to - from, ease: "none", immediateRender: false }, from));
     },
-    // Rack focus: blur out one layer while another comes sharp.
+    // Rack focus: blur out one layer while another comes sharp. Use it on a card or a screenshot, never on a
+    // full-frame layer (render.cjs prints SLOW RENDER for that); for scene changes use push, maskIn or iris.
     focus(tl, outSel, inSel, at, { dur = 0.6, blur = 14 } = {}) {
       if (outSel) tl.to(outSel, { filter: `blur(${blur}px)`, opacity: 0.6, duration: dur, ease: "power2.inOut" }, at);
       if (inSel) tl.fromTo(inSel, { filter: `blur(${blur}px)` }, { filter: "blur(0px)", duration: dur, ease: "power2.inOut", immediateRender: false }, at);

@@ -122,12 +122,12 @@ Nothing else: no telemetry. It skips `.env*` files and credentials, captures onl
 | `python3 $SK/scripts/ref.py <file \| folder \| URL> [--allow-remote]` | reference contact sheet and style numbers |
 | `$E $SK/scripts/capture.cjs shots.json` | screenshots of your local app |
 | `python3 $SK/scripts/term.py session.json` | record real terminal commands |
-| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop and layout audit (`--json`) |
-| `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only]` | render to mp4, or rebuild only its audio |
+| `$E $SK/scripts/stills.cjs scene.html out/ 1.5 4 8 [--audit]` | contact sheet, safe zones, anti-slop, layout and motion audit (`--json`) |
+| `$E $SK/scripts/render.cjs scene.html [--from S --to S] [--audio-only] [--preview]` | render to mp4, rebuild only its audio, or a fast 720p 15 fps draft to check motion |
 | `uv run --no-project --with numpy python $SK/scripts/compose.py --genre phonk --seconds 22 --seed 4` | compose a soundtrack (`--list`) |
-| `python3 $SK/scripts/voice.py --probe \| --init-env \| --set-key \| --list-voices \| try \| speak` | voice-over |
+| `python3 $SK/scripts/voice.py --probe \| --init-env \| --set-key \| --list-voices \| try \| speak` | voice-over (cuts takes on word boundaries with local Whisper when installed) |
 | `python3 $SK/scripts/mix.py video.mp4 script.json out.mp4 [--scenes s.json]` | sync check, then voice over music, loudness-matched |
-| `python3 $SK/scripts/gate.py final.mp4 --type short --audit audit.json [--script s.json] [--repo .]` | the pass/fail check before delivery: video, loudness, sync, layout audit, subtitles, clean repo |
+| `python3 $SK/scripts/gate.py final.mp4 --type short --audit audit.json [--script s.json] [--repo .]` | the pass/fail check before delivery: video, loudness, sync, one voice model, layout audit, subtitles, clean `demo-output/`, clean repo |
 
 ## Troubleshooting
 

@@ -11,6 +11,14 @@
 
 If any check fails, fix the HTML/CSS or re-capture, re-run `stills.cjs`, and check again. Run `render.cjs` only when all of them pass.
 
+## Preview the motion first
+
+```bash
+$E $SK/scripts/render.cjs $WORK/<type>/scene.html --preview
+```
+
+Writes `<out>-preview.mp4` next to the real output path (move it to `$WORK` after watching): two thirds size (1280x720 for 1080p), 15 fps, ultrafast encode, no poster, usually well under a minute. Stills can't show pacing, so watch this for transitions, rhythm and frozen holds before spending 10+ minutes on the full render. Combines with `--from S --to S` to preview one stretch. Fix any `SLOW RENDER` line it prints (a full-frame blur or `<feTurbulence>` noise) before the full render.
+
 ## Run it
 
 ```bash

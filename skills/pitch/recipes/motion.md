@@ -11,10 +11,11 @@ Read this before building scenes at any motion level. `presets.md` says how much
 5. **Cut on action.** Change scenes during a move (a whip, a push, a zoom-through), not after everything has stopped.
 6. **Lock to the music, then break it.** Put scene changes and big reveals on bar lines or strong cues (`beatgrid.py`); put small entrances on beats. Lock at most 1 to 3 moments to strong cues in a 20 s video (more in `wild` / `insane`), and let the rest breathe. Never let the beat grid hurt readability.
 7. **Easing has a voice.** `expo.out` is confident and premium; `back.out` is playful; `power2.inOut` is calm and documentary; `steps(n)` is mechanical or retro; `elastic` is cartoonish (use rarely). Pick 2 or 3 eases for the whole video and stay with them.
-8. **Depth sells it.** Layers moving at different speeds (`parallax`), a slight 3D tilt on screens (`tilt3d`), blur on what's behind (`focus`). Flat things sliding look cheap.
-9. **Two or three families, never all of them.** Pick 2 or 3 move families from the catalog below (say type, transitions and energy) that fit the style vocabulary, and use only those for the whole video. Higher motion levels mean more density, layering and beat locks *within* those families, not more kinds of effect. A video that uses every move looks like a demo reel of the library, not like the project.
-10. **Masks contain their scene.** Whatever an `iris`, `maskIn` or `shutter` reveals lives inside the masked element. Overlays outside it (SVG lines, canvas bursts, cursors) start after the reveal finishes, or they peek out around the opening mask.
-11. **Seekable or it doesn't exist.** Everything must be a tween on the timeline or a pure function of time (`Motion.every`). No `setTimeout`, no CSS animations, no `Math.random()`: use the seeded moves.
+8. **Depth sells it.** Layers moving at different speeds (`parallax`), a slight 3D tilt on screens (`tilt3d`), a dimmed or scaled-back layer behind. Flat things sliding look cheap.
+9. **Crisp, not blurry.** Never put a CSS `filter: blur()` transition or an SVG `<feTurbulence>` noise overlay on a full-frame layer: headless Chromium re-rasterizes it every frame (renders slow to a crawl) and blur-fades look mushy. Move with `clip-path` (`maskIn`), opacity and transform; for texture use a small pre-baked grain image or the canvas grain in `blocks/`. `focus` is for one card or screenshot, not the stage. `render.cjs` prints `SLOW RENDER` when it finds either.
+10. **Two or three families, never all of them.** Pick 2 or 3 move families from the catalog below (say type, transitions and energy) that fit the style vocabulary, and use only those for the whole video. Higher motion levels mean more density, layering and beat locks *within* those families, not more kinds of effect. A video that uses every move looks like a demo reel of the library, not like the project.
+11. **Masks contain their scene.** Whatever an `iris`, `maskIn` or `shutter` reveals lives inside the masked element. Overlays outside it (SVG lines, canvas bursts, cursors) start after the reveal finishes, or they peek out around the opening mask.
+12. **Seekable or it doesn't exist.** Everything must be a tween on the timeline or a pure function of time (`Motion.every`). No `setTimeout`, no CSS animations, no `Math.random()`: use the seeded moves.
 
 ## The move catalog
 
@@ -22,7 +23,7 @@ Read this before building scenes at any motion level. `presets.md` says how much
 |---|---|---|
 | Type | `slam`, `rise`, `stretch`, `scramble`, `wave`, `countUp`, `maskIn`, `marquee`, template `typeIn` / `capIn` | headlines, the hook line, numbers that matter (`countUp` only for real numbers), code and terminal text (`scramble` for dev tools, `typeIn` for commands) |
 | Transitions | `whip`, `push`, `flip`, `cube`, `iris`, `shutter`, `through` | scene changes; `iris` from the exact UI element that leads to the next scene; `shutter` in the accent color on a strong cue |
-| Camera | `tilt3d`, `parallax`, `focus`, `dolly`, template `crop` | real screens: tilt a screenshot in, push into the moment that matters, blur the context away |
+| Camera | `tilt3d`, `parallax`, `focus`, `dolly`, template `crop` | real screens: tilt a screenshot in, push into the moment that matters, dim the context away (`focus` on one card only) |
 | Energy | `punch`, `pulse`, `shake`, `flash`, `glitch`, `lightLeak`, `grain` | hits on the drop and big reveals; `grain` and `lightLeak` as texture under a whole section |
 | Shapes | `draw` (SVG strokes), `burst` (particles) | underline the key result, connect two things (an answer to its source), celebrate a real milestone |
 | UI | `cursor` (with click ripples), template `typeIn` | show a real flow being used: move, click, the result appears |

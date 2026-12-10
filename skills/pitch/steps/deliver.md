@@ -13,7 +13,7 @@ Into `$OUT/`:
 
 Render thumbnails and the social card with `render.cjs <page> --still <t> --out <file>`, and check the 168 px preview it writes.
 
-`$OUT/` holds only these. Scratch stays in `$WORK`.
+`$OUT/` holds only these. Scratch stays in `$WORK`. Iterating leaves drafts behind (`teaser-v2.mp4`, a `-preview.mp4`, a `-part.mp4`, a social card from an earlier look, a poster or thumbnail of a video you dropped): move them to `$WORK/old/` as you go, and render thumbnails and the social card again after the last full render. The gate's `deliverables` check fails on any of them.
 
 ## Gate (mandatory, per video)
 

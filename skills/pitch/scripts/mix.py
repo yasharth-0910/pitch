@@ -5,8 +5,10 @@ Usage: python3 mix.py <video.mp4> <script.json> <out.mp4> [--scenes scenes.json]
   or ends more than 0.25 s after it; two clips overlap; more than 3.5 s of dead air between lines that is not a
   marked hold; a clip runs past the end of the video.
 - Scenes come from --scenes, else "scenes" in the script: [{"id": "hook", "start": 0, "end": 4.0, "hold": false}, ...].
-  A line names its scene with "scene": <id or index>; without it, the scene it starts in. Intentional quiet:
-  "holds": [[from, to], ...] (script or scenes file) or "hold": true on a scene.
+  A line names its scene with "scene": <id or index>; without it, the scene it starts in. One line over several quick
+  cuts (J-cut, L-cut): "scene_span": [first, last] (or "scenes": [a, b, c]) checks it against the first scene's start
+  and the last one's end. Intentional quiet (a visual hold, a music break): "holds" or "visual_holds": [[from, to], ...]
+  (script or scenes file), or "hold": true / "visual_hold": true on a scene.
 - Clips come from <script stem>-vo/NN.wav (made by voice.py).
 - The picture is copied untouched (frame 0 poster included). The video's own audio is the music bed;
   with no audio stream the output has the voice alone.
@@ -58,8 +60,8 @@ def load_scenes(script: dict, scenes_file: Path | None = None) -> tuple[list[dic
     if isinstance(extra, list):
         extra = {"scenes": extra}
     scenes = extra.get("scenes") or script.get("scenes") or []
-    holds = list(script.get("holds", [])) + list(extra.get("holds", []))
-    holds += [[s["start"], s["end"]] for s in scenes if s.get("hold")]
+    holds = [h for src in (script, extra) for k in ("holds", "visual_holds") for h in src.get(k, [])]
+    holds += [[s["start"], s["end"]] for s in scenes if s.get("hold") or s.get("visual_hold")]
     return scenes, holds
 
 
@@ -71,20 +73,26 @@ def sync_problems(lines: list[dict], lengths: list[float], duration: float, scen
             out.append(f"line {i}: ends at {end:.2f} s, past the end of the video ({duration:.2f} s)")
         if not scenes:
             continue
-        if isinstance(ref, int):
-            sc = scenes[ref] if 0 <= ref < len(scenes) else None
-        elif ref is not None:
-            sc = next((s for s in scenes if s.get("id") == ref), None)
+        span = ln.get("scene_span") or ln.get("scenes")  # one line over several cuts: first and last scene
+        refs = [span[0], span[-1]] if span else [ref, ref]
+        if refs[0] is None:
+            found = [next((s for s in reversed(scenes) if s["start"] <= t + EARLY), None)] * 2
         else:
-            sc = next((s for s in reversed(scenes) if s["start"] <= t + EARLY), None)
-        if sc is None:
-            out.append(f"line {i}: no scene {ref!r} for a line at {t:.2f} s")
+            found = [(scenes[r] if 0 <= r < len(scenes) else None) if isinstance(r, int)
+                     else next((s for s in scenes if s.get("id") == r), None) for r in refs]
+        if None in found:
+            out.append(f"line {i}: no scene {refs[found.index(None)]!r} for a line at {t:.2f} s")
             continue
-        name = sc.get("id", scenes.index(sc))
-        if t < sc["start"] - EARLY:
-            out.append(f"line {i}: starts at {t:.2f} s, {sc['start'] - t:.2f} s before scene {name} ({sc['start']:.2f} s)")
-        if end > sc["end"] + SPILL:
-            out.append(f"line {i}: ends at {end:.2f} s, {end - sc['end']:.2f} s past scene {name} (ends {sc['end']:.2f} s)")
+        first, last = found
+        if last["end"] < first["start"]:
+            out.append(f"line {i}: scene_span {span!r} runs backwards")
+            continue
+        head, tail = (f"{s.get('id', scenes.index(s))}" + ("" if first is last else f" ({k} of the span)")
+                      for s, k in ((first, "first"), (last, "last")))
+        if t < first["start"] - EARLY:
+            out.append(f"line {i}: starts at {t:.2f} s, {first['start'] - t:.2f} s before scene {head} ({first['start']:.2f} s)")
+        if end > last["end"] + SPILL:
+            out.append(f"line {i}: ends at {end:.2f} s, {end - last['end']:.2f} s past scene {tail} (ends {last['end']:.2f} s)")
     order = sorted(range(len(lengths)), key=lambda i: lines[i]["t"])
     last_end, last = None, 0
     for i in order:

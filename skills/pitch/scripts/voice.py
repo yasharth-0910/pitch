@@ -31,10 +31,14 @@ Commands:
                                 cached in the state folder: the same provider, voice, style, model and text again sends nothing
   speak <script.json>           voice every line that changed (whole script in as few requests as possible)
   redo <script.json> <n>        voice line n again
-  split <script.json> <take>    offline: cut an existing whole-script take into lines (Whisper's word times, else the pauses)
+  split <script.json> <take> [--speed S]
+                                offline: cut an existing whole-script take into lines (Whisper's word times, else the pauses)
   note <model> <n>              record Gemini requests made elsewhere today
   models                        one Gemini models.list request; drops model ids this key doesn't offer
 
+--speed S (speak, redo, split): retime every clip by S (0.75 to 1.35, default 1.0) without changing pitch (ffmpeg rubberband when
+  it has it, else atempo). meta.json records speed and its word times are already scaled by 1/S, so captions and mix.py stay exact.
+  A different --speed than the earlier lines re-voices every line; redo and a plain speak keep the recorded pace.
 Options for speak/redo/try: --voice V, --style "<delivery direction>", --model M (override the script's
 "voice", "style", "model").
   --style  Gemini only: sent as speech_metadata.style, so the direction is never read aloud.
@@ -387,13 +391,13 @@ def silences(path: Path, noise: str = "-38dB", dur: float = 0.18) -> list[tuple[
     return list(zip(starts, ends + [wav_len(path)] * (len(starts) - len(ends))))
 
 
-def cut(src: Path, a: float, b: float, dst: Path) -> None:
-    """Clip [a, b] of src into dst with tiny fades. atrim + asetpts so the fades use the clip's own clock."""
-    a, b = max(0.0, a - 0.03), b + 0.03
+def cut(src: Path, a: float, b: float, dst: Path, lead: float = 0.03, fade_in: float = 0.02) -> None:
+    """Clip [a, b] of src into dst with tiny fades, starting `lead` s before a. atrim + asetpts so the fades use the clip's own clock."""
+    a, b = max(0.0, a - lead), b + 0.03
     d = b - a
     subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-y", "-i", str(src), "-af",
-         f"atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st={max(d - 0.05, 0):.3f}:d=0.05",
+         f"atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d={fade_in:g},afade=t=out:st={max(d - 0.05, 0):.3f}:d=0.05",
          "-ac", "1", "-ar", "24000", str(dst)],
         check=True,
     )
@@ -488,6 +492,7 @@ def split_by_pauses(take: Path, texts: list[str], out: Path, first: int = 0) -> 
                     f"a cut: listen, then `redo <script> {first + i}`" for i, x in enumerate(dr) if abs(x) > DRIFT]
 
 
+LEAD_PAD = 0.07  # Whisper anchors a word on its vowel, 50 to 80 ms after a quiet "Sh", "S", "F", "Th": cut this much earlier
 WORDS: dict[int, list] = {}  # line index -> [[word, start, end], ...] in seconds from the clip's start
 WHISPER_SIZES = ("tiny", "base", "small", "medium", "large")
 
@@ -570,17 +575,17 @@ def align_words(words: list[tuple[str, float, float]], texts: list[str]) -> list
 
 
 def split_by_words(take: Path, texts: list[str], words: list[tuple[str, float, float]], out: Path, first: int = 0) -> list[str] | None:
-    """Cut at Whisper's word boundaries (each line from its first word's start to its last word's end, padded, never past
-    the middle of the silence to the next line) and keep each script word's time in WORDS. None if they don't align."""
+    """Cut at Whisper's word boundaries (each line from LEAD_PAD before its first word to its last word's end, padded, never
+    past the middle of the silence to the previous or next line) and keep each script word's time in WORDS. None if they don't align."""
     bounds = align_words(words, texts)
     if bounds is None:
         return None
     total, warns = wav_len(take), []
     mids = [(words[bounds[i][1]][2] + words[bounds[i + 1][0]][1]) / 2 for i in range(len(bounds) - 1)]
     for i, (t, (f, l)) in enumerate(zip(texts, bounds)):
-        a = max(words[f][1] - 0.05, mids[i - 1] if i else 0.0)
+        a = max(words[f][1] - LEAD_PAD, mids[i - 1] if i else 0.0)  # the clip opens exactly at a: no extra pre-roll, never into the last line's tail
         b = min(words[l][2] + 0.1, mids[i] if i < len(mids) else total)
-        if w := _cut_check(take, a, b, t, out / f"{first + i:02d}.wav"):
+        if w := _cut_check(take, a, b, t, out / f"{first + i:02d}.wav", lead=0.0, fade_in=0.01):
             warns.append(w)
         # Script words (what captions show) timed by the heard words they match; the rest share the time around them.
         toks, heard = t.split(), [_norm(w) for w, _, _ in words[f:l + 1]]
@@ -599,8 +604,7 @@ def split_by_words(take: Path, texts: list[str], words: list[tuple[str, float, f
             for m in range(k, j):
                 times[m] = (lo + step * (m - k), lo + step * (m - k + 1))
             k = j
-        zero = max(0.0, a - 0.03)  # cut() starts each clip 30 ms before a
-        WORDS[first + i] = [[w, round(s - zero, 3), round(e - zero, 3)] for w, (s, e) in zip(toks, times)]
+        WORDS[first + i] = [[w, round(s - a, 3), round(e - a, 3)] for w, (s, e) in zip(toks, times)]  # the clip starts at a
     return warns
 
 
@@ -637,11 +641,47 @@ def split_by_alignment(take: Path, texts: list[str], joined: str, al: dict, out:
     return warns
 
 
-def _cut_check(take: Path, a: float, b: float, text: str, dst: Path) -> str:
-    cut(take, a, b, dst)
+def _cut_check(take: Path, a: float, b: float, text: str, dst: Path, **fades) -> str:
+    cut(take, a, b, dst, **fades)
     words = len(text.split())
     wps = words / max(b - a, 0.01)
     return "" if 1.0 <= wps <= 4.5 else f"{dst.stem}: {b - a:.2f} s for {words} words, listen to it"
+
+
+SPEED_RANGE = (0.75, 1.35)
+
+
+def parse_speed(v: str | None) -> float | None:
+    if v is None:
+        return None
+    try:
+        s = float(v)
+    except ValueError:
+        s = math.nan
+    if not SPEED_RANGE[0] <= s <= SPEED_RANGE[1]:
+        sys.exit(f"--speed must be a number from {SPEED_RANGE[0]} to {SPEED_RANGE[1]} (1.0 is the voice's own pace), got {v!r}")
+    return s
+
+
+def apply_speed(out: Path, idx: list[int], speed: float) -> None:
+    """Retime clips NN.wav (NN in idx) without changing pitch, and scale their word times in WORDS by 1/speed,
+    so captions, mix.py and Whisper cuts stay exact. rubberband when this ffmpeg has it, else atempo."""
+    if speed == 1.0:
+        return
+    have = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+    filters = ([f"rubberband=tempo={speed:.6f}"] if re.search(r"^\s*\S+\s+rubberband\s", have, re.M) else []) + [f"atempo={speed:.6f}"]
+    for i in idx:
+        f = out / f"{i:02d}.wav"
+        tmp = f.with_name(f"{f.stem}-tempo.wav")
+        for flt in filters:  # a failed rubberband falls back to atempo
+            r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(f), "-af", flt, str(tmp)], capture_output=True)
+            if r.returncode == 0:
+                break
+        else:
+            sys.exit(f"ffmpeg could not retime {f.name}: {r.stderr.decode()[-300:]}")
+        tmp.replace(f)
+        if i in WORDS:
+            WORDS[i] = [[w, round(a / speed, 3), round(b / speed, 3)] for w, a, b in WORDS[i]]
 
 
 def chunks(texts: list[str], limit: int) -> list[list[int]]:
@@ -1045,7 +1085,7 @@ def configure(p, style: str, model: str | None) -> None:
 
 
 def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
-          voice: str | None = None, style: str | None = None, model: str | None = None) -> None:
+          voice: str | None = None, style: str | None = None, model: str | None = None, speed: float | None = None) -> None:
     sc, out = load_script(path)
     texts = spoken(sc)
     voice = sc.get("voice", "") if voice is None else voice
@@ -1056,7 +1096,11 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
     meta = json.loads(meta_p.read_text()) if meta_p.exists() else {"lines": []}
     # The model of every line (older meta.json files have one model for the whole script).
     models = meta.get("models") or ({str(i): meta["model"] for i in range(len(meta["lines"]))} if meta.get("model") else {})
-    same = meta.get("voice") == voice and meta.get("provider") == p.name and meta.get("style", "") == style
+    if speed is None:  # a redo (or a plain speak) keeps the pace the earlier lines were made at
+        speed = meta.get("speed", 1.0)
+    elif only is not None and speed != meta.get("speed", 1.0):
+        sys.exit(f"the other lines are at --speed {meta.get('speed', 1.0):g}: redo keeps that pace, or run speak --speed {speed:g} to re-voice every line")
+    same = meta.get("voice") == voice and meta.get("provider") == p.name and meta.get("style", "") == style and meta.get("speed", 1.0) == speed
     cached = {i for i, t in enumerate(texts)
               if same and i < len(meta["lines"]) and meta["lines"][i] == t and (out / f"{i:02d}.wav").exists()}
     if model and only is None and any(models.get(str(i)) != model for i in cached):
@@ -1096,9 +1140,10 @@ def speak(path: Path, provider: str | None, only: int | None, yes: bool = False,
         models.update({str(i): model for i in g})
         for w in warns:
             print("  WARNING " + w)
+    apply_speed(out, todo, speed)
     words.update(WORDS)
     models = {k: m for k, m in models.items() if int(k) < len(texts)}
-    meta.update(voice=voice, style=style, provider=p.name, model=model, models=dict(sorted(models.items(), key=lambda kv: int(kv[0]))),
+    meta.update(voice=voice, style=style, provider=p.name, speed=speed, model=model, models=dict(sorted(models.items(), key=lambda kv: int(kv[0]))),
                 lines=texts, words={str(k): v for k, v in sorted(words.items())})
     meta_p.write_text(json.dumps(meta, indent=1))
     report(sc, out)
@@ -1164,6 +1209,7 @@ def main() -> None:
     voice = take_opt(args, "--voice")
     style = take_opt(args, "--style")
     model = take_opt(args, "--model")
+    speed = parse_speed(take_opt(args, "--speed"))
     yes = "--yes" in args
     args = [a for a in args if a != "--yes"]
     if "--set-key" in args:
@@ -1241,16 +1287,17 @@ def main() -> None:
             print()
             Gemini().status()
     elif cmd == "speak":
-        speak(Path(args[1]), provider, None, yes, voice, style, model)
+        speak(Path(args[1]), provider, None, yes, voice, style, model, speed)
     elif cmd == "redo":
-        speak(Path(args[1]), provider, int(args[2]), yes, voice, style, model)
+        speak(Path(args[1]), provider, int(args[2]), yes, voice, style, model, speed)
     elif cmd == "split":
         sc, out = load_script(Path(args[1]))
         warns = split_take(Path(args[2]), spoken(sc), out)
-        if WORDS:  # keep Whisper's word times for captions
+        apply_speed(out, list(range(len(sc["lines"]))), speed or 1.0)
+        if WORDS or speed:  # keep Whisper's word times (and the pace) for captions
             meta_p = out / "meta.json"
             meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
-            meta.update(lines=spoken(sc), words={str(k): v for k, v in sorted(WORDS.items())})
+            meta.update(lines=spoken(sc), speed=speed or 1.0, words={str(k): v for k, v in sorted(WORDS.items())})
             meta_p.write_text(json.dumps(meta, indent=1))
         print("\n".join(warns) or "split ok")
         report(sc, out)

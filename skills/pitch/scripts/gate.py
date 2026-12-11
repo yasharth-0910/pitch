@@ -13,7 +13,7 @@ Exit 0 only when everything passes:
   deliverables  when the video sits in demo-output/: only deliverables there (<type>.mp4, -vo.mp4, .jpg, .srt, .txt,
           -thumb*.jpg, social-card.png, their -small.png previews). Fails on drafts and scratch (teaser-v2.mp4,
           -preview.mp4, -part.mp4), leftovers of a video that is gone, and thumbnails or a social card older than the
-          last full render (its poster) they belong to: move them to $WORK/old/
+          last full render (its poster) they belong to: move them to $WORK/old/<YYYYMMDD-HHMMSS>/
   repo    with --repo, when DIR is in a git repo: no modified tracked files. With --baseline (the snapshot taken at the
           start), files the user had already modified are fine as long as the run left them exactly as they were;
           a new modification, or a change to one of those files, still fails
@@ -92,7 +92,7 @@ def out_problems(out: Path) -> list[str]:
             bad.append(f"{name}: made before the last {kind} render, render it again from the current page")
         elif name == "social-card.png" and last and made[name] < min(last.values()):
             bad.append(f"{name}: made before every video here was rendered, render it again from the current page")
-    return bad + ["move these to $WORK/old/ (or render the stale ones again); demo-output/ holds only the current deliverables"] if bad else []
+    return bad + ["move these to $WORK/old/<YYYYMMDD-HHMMSS>/ (or render the stale ones again); demo-output/ holds only the current deliverables"] if bad else []
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:

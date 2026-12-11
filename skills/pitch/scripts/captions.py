@@ -15,6 +15,7 @@ Writes <stem>-words.json and <stem>-words.js (window.WORDS = {...}) next to the 
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import subprocess
@@ -50,6 +51,54 @@ def share(words: list[str], t0: float, t1: float) -> list[list]:
     for w, s, p in zip(words, speak, pause):
         out.append([w, round(t, 3), round(t + s * unit, 3)])
         t += (s + p) * unit
+    return out
+
+
+def norm(w: str) -> str:
+    return re.sub(r"\W", "", w.lower())
+
+
+def group_spoken(words: list[str], heard: list) -> list[tuple[int, int]]:
+    """Split the heard words (more of them than display words) into one run per display word, each run being the
+    one whose letters read most like it: "14 LUFS" over "fourteen L U F S" gives [fourteen] and [L U F S]."""
+    m, n = len(words), len(heard)
+    best: dict[tuple[int, int], tuple[float, list]] = {(0, 0): (0.0, [])}
+    for i in range(m):
+        for j in range(i, n):
+            if (i, j) not in best:
+                continue
+            sc, cuts = best[(i, j)]
+            for k in range(j + 1, n - (m - i - 1) + 1):
+                sim = difflib.SequenceMatcher(None, norm(words[i]), "".join(norm(h[0]) for h in heard[j:k])).ratio()
+                if (i + 1, k) not in best or sc + sim - 1e-6 * (k - j) > best[(i + 1, k)][0]:
+                    best[(i + 1, k)] = (sc + sim - 1e-6 * (k - j), [*cuts, (j, k)])
+    return best[(m, n)][1]
+
+
+def voice_times(words: list[str], heard: list, spoken: str | None) -> list[tuple[float, float]] | None:
+    """(start, end) of each display word from the clip's timed words, or None when they can't be matched.
+    Same count: one to one. A "spoken" respelling that changes the count (sRGB read as "ess R G B") is lined up
+    with the display words around it: the respelled words' whole span [first start, last end] goes to the display word,
+    or is shared over several display words by syllables. Whisper's own times are kept for every other word."""
+    if len(heard) == len(words):
+        return [(a, b) for _, a, b in heard]
+    if not spoken or not heard:
+        return None
+    out: list[tuple[float, float]] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [norm(w) for w in words], [norm(h[0]) for h in heard], autojunk=False).get_opcodes():
+        m, n = i2 - i1, j2 - j1
+        if not m or not n:  # a word with no counterpart: not a respelling
+            return None
+        if m == n:
+            out += [(a, b) for _, a, b in heard[j1:j2]]
+        else:
+            a, b = heard[j1][1], heard[j2 - 1][2]
+            if m == 1:
+                out.append((a, b))
+            elif n > m:
+                out += [(heard[j1 + j][1], heard[j1 + k - 1][2]) for j, k in group_spoken(words[i1:i2], heard[j1:j2])]
+            else:
+                out += [(x, y) for _, x, y in share(words[i1:i2], a, b)]
     return out
 
 
@@ -102,10 +151,11 @@ def build(script: Path, mode: str = "auto", bpm: float | None = None, per: str =
         nxt = (lines[i + 1]["t"] if i + 1 < len(lines) else sc.get("end", ln["t"] + 0.35 * len(words) + 1)) + offset
         clip = vo / f"{i:02d}.wav"
         how = mode
+        vt = voice_times(words, timed.get(str(i), []), ln.get("spoken"))
         if mode == "auto":
-            how = "voice" if len(timed.get(str(i), [])) == len(words) else "estimated" if clip.exists() else ("beat" if bpm else "even")
-        if how == "voice" and len(timed.get(str(i), [])) == len(words):  # voice times, shown as the exact "text" words
-            ws = [[w, round(t0 + a, 3), round(t0 + b, 3)] for w, (_, a, b) in zip(words, timed[str(i)])]
+            how = "voice" if vt else "estimated" if clip.exists() else ("beat" if bpm else "even")
+        if how == "voice" and vt:  # voice times, shown as the exact "text" words
+            ws = [[w, round(t0 + a, 3), round(t0 + b, 3)] for w, (a, b) in zip(words, vt)]
         elif how in ("voice", "estimated") and clip.exists():
             how = "estimated"
             ws = [[w, round(t0 + a, 3), round(t0 + b, 3)] for w, a, b in estimate(words, clip)]

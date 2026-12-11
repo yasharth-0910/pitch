@@ -1938,7 +1938,7 @@ class V032ManifestTests(unittest.TestCase):
         entry = market["plugins"][0]
         self.assertEqual(market["owner"]["name"], "Yasharth Singh")
         for m in (load("plugin.json"), load(".claude-plugin/plugin.json"), load(".codex-plugin/plugin.json"), entry):
-            self.assertEqual(m["version"], "0.4.2")
+            self.assertEqual(m["version"], "0.4.3")
             self.assertEqual(m["author"], {"name": "Yasharth Singh", "url": "https://github.com/yasharth-0910"})
             self.assertEqual(m["homepage"], "https://pitch.yasharth.xyz")
             self.assertEqual(m["repository"], "https://github.com/yasharth-0910/pitch")
@@ -2271,7 +2271,7 @@ class V033AudioTests(Base):
         d = json.loads(s.with_name("short-words.json").read_text())
         self.assertEqual(d["lines"][0]["mode"], "voice")  # same word count: the voice's own times, exact words
         self.assertEqual([w["w"] for w in d["lines"][0]["words"]], "Pragya keeps it local.".split())
-        self.assertEqual(d["lines"][1]["mode"], "estimated")  # 3 spoken words for 2 shown: no voice times
+        self.assertEqual(d["lines"][1]["mode"], "voice")  # v0.4.3: "cube control" for "kubectl" still has the voice's own times
         self.assertEqual([w["w"] for w in d["lines"][1]["words"]], ["Then", "kubectl", "apply"])
 
     def test_gemini_gets_spoken_with_a_stop_on_every_line(self):
@@ -3475,8 +3475,11 @@ class V041ClipTests(unittest.TestCase):
             r = run_script("clips.py", "ingest", tagged_clip(self.tmp / f"{name}.mp4", hexc, 1, prim, trc), "--out", self.tmp / name, "--format", "png")
             self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("converted smpte432", r.stdout + run_script("clips.py", "ingest", self.tmp / "p3.mp4", "--out", self.tmp / "p3", "--format", "png").stdout)
-        assert_near(self, pixel(self.tmp / "rec" / "f00005.png", 300, 150), rgb, 4, "a BT.709 source stays put:")
-        assert_near(self, pixel(self.tmp / "p3" / "f00005.png", 300, 150), p3_to_srgb(rgb), 5, "P3 to sRGB:")
+        decoded = pixel(self.tmp / "rec" / "f00005.png", 300, 150)
+        assert_near(self, decoded, rgb, 4, "a BT.709 source stays put:")
+        # The expected color comes from what the fixture encoder really wrote, not the ideal rgb: swscale's RGB to YUV rounding
+        # differs by a few units between ffmpeg builds (it put the Linux CI runner 6 off), and that is not what this tests.
+        assert_near(self, pixel(self.tmp / "p3" / "f00005.png", 300, 150), p3_to_srgb(decoded), 3, "P3 to sRGB:")
 
     def test_mix_layers_clip_audio_under_the_voice(self):
         s = self.tmp / "short.json"
@@ -4022,6 +4025,255 @@ window.__seek = () => new Promise((r) => requestAnimationFrame(() => requestAnim
         self.assertIn("genre: CONFIG.genre", (SK / "template" / "scene.js").read_text())
         for path in (*SK.glob("steps/*.md"), *SK.glob("recipes/*.md")):
             self.assertNotIn("—", path.read_text(), path.name)  # no em dashes in the docs
+
+
+class V043PolishTests(Base):
+    """v0.4.3: the Linux CI fix, the fricative lead pad, ui-stage overscan only when full-frame, multi-word "spoken"
+    captions, timestamped draft archives and pitch-preserved --speed."""
+
+    SHIORI = ["Shiori finds it.", "Then it ships.", "Free for everyone."]
+
+    def voice(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import voice
+        voice.WORDS.clear()
+        return voice
+
+    def clip(self, path: Path) -> array.array:
+        with wave.open(str(path)) as w:
+            a = array.array("h")
+            a.frombytes(w.readframes(w.getnframes()))
+            return a
+
+    # 1. 2eccee1 on the Linux runner: the P3 test compared against the ideal color, not the one the fixture encoder wrote
+    def test_p3_conversion_tracks_the_decoded_source_not_the_ideal_color(self):
+        # swscale's RGB to YUV rounding moved the fixture by a few units on the runner's ffmpeg, which put (210, 90, 25) against an
+        # ideal (215, 93, 31). The conversion itself was right: it must land on the P3 to sRGB of what was decoded, in and out of gamut.
+        for rgb in ((120, 90, 200), (230, 200, 60)):
+            hexc = "0x%02x%02x%02x" % rgb
+            for name, prim, trc in (("p3", "smpte432", "iec61966-2-1"), ("rec", "bt709", "bt709")):
+                r = run_script("clips.py", "ingest", tagged_clip(self.tmp / f"{name}{hexc}.mp4", hexc, 1, prim, trc), "--out", self.tmp / f"{name}{hexc}", "--format", "png")
+                self.assertEqual(r.returncode, 0, r.stderr)
+            decoded = pixel(self.tmp / f"rec{hexc}" / "f00005.png", 300, 150)
+            assert_near(self, decoded, rgb, 4, "the fixture:")
+            assert_near(self, pixel(self.tmp / f"p3{hexc}" / "f00005.png", 300, 150), p3_to_srgb(decoded), 3, f"P3 {rgb} to sRGB:")
+
+    # 2. Fricative-safe lead pad
+    def take(self, gaps, fric=0.06):
+        """Lines of (fricative hiss + 3 tone words); Whisper's start for a word is its vowel, after the hiss. Returns the take and words."""
+        hiss = lambda d: array.array("h", (int(2500 * math.sin(2 * math.pi * 3100 * i / RATE)) for i in range(int(d * RATE))))  # noqa: E731
+        pcm, words, t = silence(gaps[0]), [], gaps[0]
+        for line, gap in zip(self.SHIORI, gaps[1:] + [0.4]):
+            pcm += hiss(fric)
+            t += fric
+            for w in line.split():
+                pcm += tone(0.33)
+                words.append((w, round(t, 3), round(t + 0.3, 3)))
+                t += 0.33
+            pcm += silence(gap)
+            t += gap
+        take = self.tmp / "take.wav"
+        take.write_bytes(to_wav(pcm.tobytes()))
+        return take, words
+
+    def test_cuts_start_70ms_early_clamped_to_the_silence_midpoint(self):
+        v = self.voice()
+        out = self.tmp / "vo"
+        out.mkdir()
+        # line 1 opens right at the start of the take (pad clamps to 0), line 2 follows it with no silence (midpoint clamp), line 3 after 0.6 s
+        take, words = self.take([0.0, 0.0, 0.6])
+        self.assertEqual(words[0][1], 0.06)  # Whisper's start for "Shiori" is its vowel, after the 60 ms "Sh"
+        self.assertEqual(v.split_by_words(take, self.SHIORI, words, out), [])
+        w = v.WORDS
+        self.assertAlmostEqual(w[0][0][1], 0.06, places=3)  # clip 1 starts at 0 s: the whole lead stays, nothing to pad into
+        gap = words[3][1] - words[2][2]  # Whisper's silence between line 1 and line 2: 0.09 s
+        self.assertAlmostEqual(w[1][0][1], gap / 2, places=3)  # clamped to the midpoint (0.045 s), not the 0.07 s pad
+        self.assertAlmostEqual(w[2][0][1], 0.07, places=3)  # a roomy gap: exactly the 70 ms pad
+        # the meta shift is the audio: the hiss (3.1 kHz) opens clip 3 at 70 ms - 60 ms = 10 ms, and the 10 ms fade-in starts from silence
+        c = self.clip(out / "02.wav")
+        hiss_at = next(i for i, x in enumerate(c) if abs(x) > 600) / RATE
+        self.assertAlmostEqual(hiss_at, w[2][0][1] - 0.06, delta=0.012)
+        self.assertEqual(max(abs(x) for x in c[:int(0.004 * RATE)]), 0)
+        # clip 2 opens in the middle of the silence to line 1: none of line 1's tone (9000) is in it, only its own hiss (2500)
+        self.assertLess(max(abs(x) for x in self.clip(out / "01.wav")[: int(0.04 * RATE)]), 5000)
+        # every word's time points at its own sound
+        for _, s0, _ in w[2]:
+            self.assertGreater(max(abs(x) for x in c[int((s0 + 0.05) * RATE): int((s0 + 0.1) * RATE)]), 5000, s0)
+
+    # 3. ui-stage inside Motion.camera
+    UI_PAGE = """<!doctype html><html><head><style>html,body{margin:0;background:#000;overflow:hidden}
+#fit{position:absolute;left:50%;top:50%;width:1920px;height:1080px}#stage{position:relative;width:1920px;height:1080px;overflow:hidden;background:#0f1114;font:700 64px Georgia,serif;color:#101418}
+.abs{position:absolute}#cam{inset:0}#ui{inset:__UI_INSET__}#card{left:960px;top:0;width:960px;height:1080px;background:#f2f0ea;padding:60px;box-sizing:border-box}</style></head>
+<body><div id="fit"><div id="stage"><div id="cam" class="abs">__CARD__<div id="ui" class="abs" __UI_STYLE__></div></div></div></div>
+<script src="gsap.min.js"></script><script src="motion.js"></script><script src="ui-stage.js"></script><script>
+const fit = () => document.getElementById("fit").style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`;
+addEventListener("resize", fit); fit();
+Motion.camera("#cam", 0, 3, { push: 1, tilt: [0, 0], tiltTo: [0, 0] });
+UIStage.mount(document.getElementById("ui"), { src: "app.png", from: 0, to: 3, size: 0.6, aspect: 800 / 540, cursor: [[0.3, 0.35, 0.8], [0.58, 0.42, 1.6, true]] });
+window.__render = { width: 1920, height: 1080, fps: 30, out: "o.mp4" }; window.__duration = 3;
+window.__ready = Promise.all([...document.images].map((i) => i.decode().catch(() => {}))).then(() => true);
+window.__seek = (t) => { Motion.tick(t); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))); };
+</script></body></html>"""
+
+    def ui_run(self, split: bool, e: str) -> dict:
+        d = self.tmp / ("split" if split else "full")
+        d.mkdir()
+        (d / "gsap.min.js").write_bytes((SK / "runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js").read_bytes())
+        for name in ("motion", "ui-stage"):
+            shutil.copy(SK / "blocks" / f"{name}.js", d)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=800x540:d=1", "-frames:v", "1", str(d / "app.png")], check=True)
+        page = (self.UI_PAGE.replace("__UI_INSET__", "0").replace("__CARD__", "")
+                .replace("__UI_STYLE__", "") if not split else
+                self.UI_PAGE.replace("__UI_INSET__", "auto").replace("__CARD__", '<div id="card" class="abs">Notes stay on this laptop, in plain files</div>')
+                .replace("__UI_STYLE__", 'style="left:0;top:0;width:960px;height:1080px"'))
+        (d / "p.html").write_text(page)
+        (d / "probe.cjs").write_text(r"""
+const { app, BrowserWindow } = require("electron");
+const { pathToFileURL } = require("node:url");
+app.commandLine.appendSwitch("force-device-scale-factor", "1");
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 640, height: 360, useContentSize: true, show: false, paintWhenInitiallyHidden: true,
+    webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } });
+  await win.loadURL(pathToFileURL(process.argv[2]).href);
+  const js = (s) => win.webContents.executeJavaScript(s);
+  await js("window.__ready"); await js("window.__seek(0.5)");
+  console.log(await js(`JSON.stringify((() => { const ui = document.querySelector("#ui"), v = ui.querySelector("[data-pitch-bleed]");
+    return { overflow: ui.style.overflow, inset: v.style.inset }; })())`));
+  app.quit();
+}).catch((e) => { console.log(JSON.stringify({ fatal: e.message })); app.exit(1); });
+""")
+        probe = subprocess.run([e, str(d / "probe.cjs"), str(d / "p.html")], capture_output=True, text=True, timeout=120)
+        state = json.loads(probe.stdout.strip().splitlines()[-1])
+        r = subprocess.run([e, str(SCRIPTS / "stills.cjs"), str(d / "p.html"), str(d / "st"), "0.5", "--audit", "--json"], capture_output=True, text=True, timeout=180)
+        report = json.loads(r.stdout.strip().splitlines()[-1])
+        state["codes"] = {i["code"] for f in report["frames"] for i in f["issues"] if i["code"] in ("NOT FITTED", "FLOATING OVERLAY", "EDGE CLIPPED")}
+        state["png"] = d / "st" / "s-0.5.png"
+        return state
+
+    def test_ui_stage_overscans_only_when_it_fills_the_camera_world(self):
+        e = electron()
+        if not e:
+            self.skipTest("runtime not installed (setup.py --install)")
+        full, split = self.ui_run(False, e), self.ui_run(True, e)
+        self.assertEqual((full["overflow"], full["inset"]), ("visible", "-25%"))  # full frame: the tilt can't show the vignette's edge
+        self.assertEqual(full["codes"], set())  # a clean audit
+        self.assertEqual(split["overflow"], "hidden")  # a half-width pane stays clipped to its own box
+        self.assertEqual(split["inset"], "0px")
+        self.assertEqual(split["codes"], set())
+        w, h = png_size(split["png"])
+        x, y = int(w * 0.51), int(h * 0.62)  # on the bright neighbor card, 2% of the frame past the pane's edge
+        assert_near(self, pixel(split["png"], x, y), (0xF2, 0xF0, 0xEA), 8, "the neighbor card isn't darkened by the pane's vignette:")
+        # the same spot, if the pane had overscanned (forced on), is visibly darker: the test can tell the two apart
+        d = self.tmp / "forced"
+        shutil.copytree(self.tmp / "split", d)
+        (d / "p.html").write_text((d / "p.html").read_text().replace('cursor: [[0.3', 'overscan: true, cursor: [[0.3'))
+        r = subprocess.run([e, str(SCRIPTS / "stills.cjs"), str(d / "p.html"), str(d / "st2"), "0.5"], capture_output=True, text=True, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(pixel(d / "st2" / "s-0.5.png", x, y)[0], 215)
+
+    # 4. captions.py: "ess R G B" for sRGB keeps Whisper's times for the whole line
+    def test_multi_word_spoken_respelling_keeps_whisper_times(self):
+        s = self.tmp / "work" / "cap.json"
+        s.parent.mkdir()
+        lines = [{"t": 2.0, "text": "Convert to sRGB now.", "spoken": "Convert to ess R G B now."},
+                 {"t": 6.0, "text": "Target 14 LUFS", "spoken": "Target fourteen L U F S"},
+                 {"t": 9.0, "text": "Plain line here"}]
+        s.write_text(json.dumps({"end": 12, "lines": lines}))
+        heard = [["Convert", 0.1, 0.5], ["to", 0.5, 0.6], ["ess", 0.7, 0.9], ["R", 0.95, 1.0], ["G", 1.05, 1.1], ["B", 1.15, 1.4], ["now.", 1.5, 1.9]]
+        loud = [["Target", 0.1, 0.5], ["fourteen", 0.6, 1.0], ["L", 1.1, 1.2], ["U", 1.25, 1.35], ["F", 1.4, 1.5], ["S", 1.55, 1.7]]
+        plain = [["Plain", 0.1, 0.4], ["line", 0.5, 0.8], ["here", 0.9, 1.2]]
+        vo = s.with_name("cap-vo")
+        vo.mkdir()
+        (vo / "meta.json").write_text(json.dumps({"lines": [ln.get("spoken") or ln["text"] for ln in lines], "words": {"0": heard, "1": loud, "2": plain}}))
+        r = subprocess.run([sys.executable, str(SCRIPTS / "captions.py"), str(s)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(s.with_name("cap-words.json").read_text())["lines"]
+        self.assertEqual([ln["mode"] for ln in data], ["voice", "voice", "voice"])  # no fallback to estimated timing
+        self.assertEqual([(w["w"], w["t0"], w["t1"]) for w in data[0]["words"]],
+                         [("Convert", 2.1, 2.5), ("to", 2.5, 2.6), ("sRGB", 2.7, 3.4), ("now.", 3.5, 3.9)])
+        lufs = {w["w"]: (w["t0"], w["t1"]) for w in data[1]["words"]}
+        self.assertEqual(lufs["Target"], (6.1, 6.5))
+        self.assertEqual(lufs["LUFS"], (7.1, 7.7))  # L U F S as one displayed word: [first.start, last.end]
+        self.assertEqual((data[1]["t0"], data[1]["t1"]), (6.1, 7.7))
+        # a line that doesn't line up at all (a word the voice never said) still falls back to estimated timing
+        sys.path.insert(0, str(SCRIPTS))
+        import captions
+        self.assertIsNone(captions.voice_times(["a", "b", "c"], [["a", 0, 1]], "a b c d"))
+
+    # 5. --speed
+    def test_speed_shortens_clips_and_scales_meta_word_times(self):
+        s = self.script()
+        r = self.run_voice("speak", str(s), "--provider", "voicestudio")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        vo = s.with_name("short-vo")
+        base = json.loads((vo / "meta.json").read_text())
+        lens = [wav_len(vo / f"{i}.wav".rjust(6, "0")) for i in range(3)]
+        r = self.run_voice("speak", str(s), "--provider", "voicestudio", "--speed", "1.15")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fast = json.loads((vo / "meta.json").read_text())
+        self.assertEqual((fast["speed"], base.get("speed", 1.0)), (1.15, 1.0))
+        for i, n in enumerate(lens):
+            self.assertAlmostEqual(wav_len(vo / f"{i:02d}.wav"), n / 1.15, delta=0.03, msg=f"clip {i}")
+            for (w0, a0, b0), (w1, a1, b1) in zip(base["words"][str(i)], fast["words"][str(i)]):
+                self.assertEqual(w0, w1)
+                self.assertAlmostEqual(a1, a0 / 1.15, delta=0.002)
+                self.assertAlmostEqual(b1, b0 / 1.15, delta=0.002)
+        # the same speed again is cached; a redo keeps the recorded pace; another pace on a redo is refused
+        self.assertIn("all lines cached", self.run_voice("speak", str(s), "--provider", "voicestudio", "--speed", "1.15").stdout)
+        r = self.run_voice("redo", str(s), "1", "--provider", "voicestudio")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads((vo / "meta.json").read_text())["speed"], 1.15)
+        self.assertAlmostEqual(wav_len(vo / "01.wav"), lens[1] / 1.15, delta=0.03)
+        r = self.run_voice("redo", str(s), "1", "--provider", "voicestudio", "--speed", "1.3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("redo keeps that pace", r.stdout + r.stderr)
+        for bad in ("0.5", "2", "fast"):
+            r = self.run_voice("speak", str(s), "--provider", "voicestudio", "--speed", bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("--speed must be", r.stdout + r.stderr)
+
+    def test_speed_on_split_scales_whisper_word_times_and_falls_back_from_rubberband(self):
+        v = self.voice()
+        take, words = V040WhisperTests.take(self)
+        texts = V040WhisperTests.TEXTS
+        out = self.tmp / "vo"
+        out.mkdir()
+        self.assertEqual(v.split_by_words(take, texts, words, out), [])
+        base = {i: [list(w) for w in ws] for i, ws in v.WORDS.items()}
+        lens = [wav_len(out / f"{i:02d}.wav") for i in range(3)]
+        real = subprocess.run
+
+        def no_rubberband(cmd, *a, **k):  # an ffmpeg that lists rubberband but fails on it: atempo takes over
+            if isinstance(cmd, list) and any("rubberband" in str(c) for c in cmd) and "-af" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, b"", b"no rubberband")
+            if cmd[:3] == ["ffmpeg", "-hide_banner", "-filters"]:
+                return subprocess.CompletedProcess(cmd, 0, "A rubberband A->A pitch\n", "")
+            return real(cmd, *a, **k)
+        with mock.patch.object(v.subprocess, "run", side_effect=no_rubberband):
+            v.apply_speed(out, [0, 1, 2], 1.25)
+        for i in range(3):
+            self.assertAlmostEqual(wav_len(out / f"{i:02d}.wav"), lens[i] / 1.25, delta=0.03)
+            self.assertFalse((out / f"{i:02d}-tempo.wav").exists())
+            for (_, a0, b0), (_, a1, b1) in zip(base[i], v.WORDS[i]):
+                self.assertAlmostEqual(a1, a0 / 1.25, delta=0.002)
+                self.assertAlmostEqual(b1, b0 / 1.25, delta=0.002)
+
+    # 6. docs
+    def test_docs_cover_archives_speed_and_the_lead_pad(self):
+        doc = lambda *p: SK.joinpath(*p).read_text()  # noqa: E731
+        for name in ("plan.md", "deliver.md"):
+            text = doc("steps", name)
+            self.assertIn("$WORK/old/$(date +%Y%m%d-%H%M%S)" if name == "plan.md" else "$WORK/old/<YYYYMMDD-HHMMSS>/", text, name)
+        self.assertIn("mv ", doc("steps", "deliver.md"))
+        self.assertNotIn("move them to `$WORK/old/` ", doc("steps", "deliver.md"))  # flat moves overwrote earlier backups
+        self.assertIn("<YYYYMMDD-HHMMSS>", (SCRIPTS / "gate.py").read_text())
+        voice_md, voice_py = doc("steps", "voice.md"), (SCRIPTS / "voice.py").read_text()
+        for term in ("--speed S", "0.75 to 1.35", "rubberband", "atempo", "70 ms", "ess R G B"):
+            self.assertIn(term, voice_md, term)
+        for term in ("--speed S (speak, redo, split)", "LEAD_PAD = 0.07", "SPEED_RANGE = (0.75, 1.35)"):
+            self.assertIn(term, voice_py, term)
+        self.assertIn("overscan", (SK / "blocks" / "ui-stage.js").read_text())
+        self.assertNotIn("—", voice_md)
 
 
 if __name__ == "__main__":

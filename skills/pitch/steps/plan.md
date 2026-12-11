@@ -23,6 +23,12 @@ The project's brand and the honesty rules still win over every row. When the use
 
 Probe quietly first (the pre-flight in `SKILL.md`), and list `demo-output/rec/`: every `.mp4` / `.mov` there is the user's own footage, to probe with `clips.py` and name in the `Proof` row (`steps/capture.md`). Interrupt before planning only if something needs the user's hands: the runtime install, or a voice they asked for that has no setup. Otherwise ask once: angle and hook, format, duration and voice all go in the one plan card below. No chain of separate questions.
 
+If `demo-output/` already holds an earlier run's files that this run will replace, archive them before you render, into a fresh timestamped folder so a second run never overwrites the first run's backups (`social-card.png`, `teaser-thumb.jpg`); subfolders (`rec/`, `docs/`) are not touched:
+
+```bash
+ARCH="$WORK/old/$(date +%Y%m%d-%H%M%S)"; mkdir -p "$ARCH" && find "$OUT" -maxdepth 1 -type f -exec mv {} "$ARCH"/ \;
+```
+
 If the current folder has no project or git root, ask once for the project path instead of searching around for it.
 
 ## Three taste questions (ask them with the plan card, once)

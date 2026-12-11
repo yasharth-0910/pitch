@@ -15,6 +15,8 @@
 //   footage: { src: "footage/login", speed, crop, align, offset } instead of src plays a record.cjs or clips.py recording
 //   through blocks/footage.js (load footage.js and the recording's manifest.js first): frame-exact, with its speed ramps,
 //   focal crop and alignEvent; leave aspect and cursor out to take the recording's own (its pointer path and clicks).
+//   overscan: "auto" (default) | true | false. Inside a Motion.camera world a full-frame stage overscans its vignette 25% so the tilt
+//   never shows its edge; a stage in a card or split pane stays clipped to its own box (true forces the overscan, false never).
 //   ui.clicks: the click times, for sfx("tactile-click", t). ui.liftEnd: when the lifted element fills the frame: cut
 //   there to the next scene that starts on the same element (the match cut).
 (function () {
@@ -26,7 +28,7 @@
 
   window.UIStage = {
     mount(el, { src, frames, footage, fps = 30, from = 0, to = from + 6, size = 0.72, aspect, tilt = [8, -14], tiltTo = [2, -4], push = 1.045,
-      perspective = 1200, cursor, scroll = [], lift = null, fill = 0.8, theme = {} } = {}) {
+      perspective = 1200, cursor, scroll = [], lift = null, fill = 0.8, theme = {}, overscan = "auto" } = {}) {
       const th = { shadow: "rgba(0,0,0,.55)", vignette: "rgba(0,0,0,.55)", light: "rgba(255,255,255,.10)", cursor: "#fff", ripple: "#fff", radius: 14, ...theme };
       if (footage && !window.Footage) throw new Error("UIStage: load footage.js before ui-stage.js to stage footage");
       const shots = footage ? [] : frames && frames.length ? frames : [src];
@@ -64,7 +66,7 @@
       if (crop) rig.append(crop);
       const vignette = div({ inset: "0", pointerEvents: "none", background: `radial-gradient(ellipse at 50% 45%, transparent 45%, ${th.vignette} 100%)` });
       Object.assign(vignette.dataset, { pitchLayer: "bg", pitchBleed: "true" });
-      let inCam = false;
+      let decided = false;
       el.append(rig, vignette);
 
       const clicks = cursor.filter((p) => p[3]).map((p) => p[2]);
@@ -90,10 +92,19 @@
       };
 
       const render = (t) => {
-        // Inside a Motion.camera world the tilt would show the vignette's edge: overscan it, same darkness at the frame edge
-        if (!inCam && (inCam = (() => { for (let n = el; n; n = n.parentElement) if (n._camMain) return true; return false; })())) {
-          el.style.overflow = "visible";
-          Object.assign(vignette.style, { inset: "-25%", background: `radial-gradient(ellipse at 50% 46.67%, transparent 30%, ${th.vignette} 66.7%)` });
+        // Inside a Motion.camera world the tilt would show the vignette's edge: overscan it, same darkness at the frame edge.
+        // Only when this stage fills the camera's world (or overscan: true): in a card or split pane it stays clipped to its own box.
+        if (!decided) {
+          let cam = null;
+          for (let n = el; n && !cam; n = n.parentElement) if (n._camMain) cam = n;
+          if (cam) {
+            decided = true;
+            const full = el.offsetWidth >= cam.offsetWidth * 0.98 && el.offsetHeight >= cam.offsetHeight * 0.98;
+            if (overscan === true || (overscan !== false && full)) {
+              el.style.overflow = "visible";
+              Object.assign(vignette.style, { inset: "-25%", background: `radial-gradient(ellipse at 50% 46.67%, transparent 30%, ${th.vignette} 66.7%)` });
+            }
+          }
         }
         const fi = Math.max(0, Math.min(shots.length - 1, Math.floor((t - from) * fps + 1e-6)));
         if (film) film.seek(t);

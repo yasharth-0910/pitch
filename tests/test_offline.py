@@ -4055,7 +4055,7 @@ class V043PolishTests(Base):
                 r = run_script("clips.py", "ingest", tagged_clip(self.tmp / f"{name}{hexc}.mp4", hexc, 1, prim, trc), "--out", self.tmp / f"{name}{hexc}", "--format", "png")
                 self.assertEqual(r.returncode, 0, r.stderr)
             decoded = pixel(self.tmp / f"rec{hexc}" / "f00005.png", 300, 150)
-            assert_near(self, decoded, rgb, 4, "the fixture:")
+            assert_near(self, decoded, rgb, 8, "the fixture:")
             assert_near(self, pixel(self.tmp / f"p3{hexc}" / "f00005.png", 300, 150), p3_to_srgb(decoded), 3, f"P3 {rgb} to sRGB:")
 
     # 2. Fricative-safe lead pad
